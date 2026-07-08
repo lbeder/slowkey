@@ -18,9 +18,13 @@ cargo test --release
 build_target() {
     echo "Building v${VERSION} for $1..."
     if [ "$2" = "x86_64-unknown-linux-gnu" ]; then
-        CROSS_CONTAINER_OPTS="--platform linux/amd64" cross build --release --target="$2"
+        # Native cross-compilation avoids QEMU segfaults in cross/Docker on Apple Silicon
+        export CC_x86_64_unknown_linux_gnu=x86_64-unknown-linux-gnu-gcc
+        export CXX_x86_64_unknown_linux_gnu=x86_64-unknown-linux-gnu-g++
+        export AR_x86_64_unknown_linux_gnu=x86_64-unknown-linux-gnu-ar
+        export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-unknown-linux-gnu-gcc
+        cargo build --release --target="$2"
     elif [ "$2" = "aarch64-unknown-linux-gnu" ]; then
-        # Set up environment variables for ARM64 Linux cross-compilation
         export CC_aarch64_unknown_linux_gnu=aarch64-unknown-linux-gnu-gcc
         export CXX_aarch64_unknown_linux_gnu=aarch64-unknown-linux-gnu-g++
         export AR_aarch64_unknown_linux_gnu=aarch64-unknown-linux-gnu-ar
