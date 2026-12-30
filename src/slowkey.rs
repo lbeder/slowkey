@@ -79,23 +79,23 @@ impl SlowKeyOptions {
             "{}:\n  {}: {}\n  {}: {}\n  {}: (implementation: {}, log_n: {}, r: {}, p: {})\n  {}: (implementation: {}, version: {}, m_cost: {}, t_cost: {})\n  {}: (hash: {}, s_cost: {}, t_cost: {})\n",
             "SlowKey Parameters".yellow(),
             "Iterations".green(),
-            &self.iterations.to_string().cyan(),
+            self.iterations.to_string().cyan(),
             "Length".green(),
-            &self.length.to_string().cyan(),
+            self.length.to_string().cyan(),
             "Scrypt".green(),
             scrypt_implementation.cyan(),
-            &self.scrypt.log_n().to_string().cyan(),
-            &self.scrypt.r().to_string().cyan(),
-            &self.scrypt.p().to_string().cyan(),
+            self.scrypt.log_n().to_string().cyan(),
+            self.scrypt.r().to_string().cyan(),
+            self.scrypt.p().to_string().cyan(),
             "Argon2id".green(),
             argon2_implementation.cyan(),
             Argon2id::VERSION.to_string().cyan(),
-            &self.argon2id.m_cost().to_string().cyan(),
-            &self.argon2id.t_cost().to_string().cyan(),
+            self.argon2id.m_cost().to_string().cyan(),
+            self.argon2id.t_cost().to_string().cyan(),
             "Balloon Hash".green(),
             BalloonHash::HASH.cyan(),
-            &self.balloon_hash.s_cost().to_string().cyan(),
-            &self.balloon_hash.t_cost().to_string().cyan()
+            self.balloon_hash.s_cost().to_string().cyan(),
+            self.balloon_hash.t_cost().to_string().cyan()
         );
     }
 }

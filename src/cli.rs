@@ -199,8 +199,8 @@ pub fn get_entropy() -> Vec<u8> {
 
     log!(
         "\nEntropy (please highlight to see): {}\nLength: {}\n",
-        format!("\"{}\"", &input_entropy).black().on_black(),
-        &input_entropy.len()
+        format!("\"{}\"", input_entropy).black().on_black(),
+        input_entropy.len()
     );
 
     input_to_bytes(&input_entropy)
@@ -962,7 +962,7 @@ pub fn derive(derive_options: DeriveOptions) {
         log!(
             "Checkpoint will be created every {} iterations and saved to the \"{}\" checkpoints directory\n",
             derive_options.checkpoint_interval.to_string().cyan(),
-            &dir.display().to_string().cyan()
+            dir.display().to_string().cyan()
         );
     }
 
@@ -1109,7 +1109,7 @@ pub fn derive(derive_options: DeriveOptions) {
 
         out.save(&key, prev_data_option, &fingerprint);
 
-        log!("Saved encrypted output to \"{}\"\n", &out.path.to_str().unwrap().cyan(),);
+        log!("Saved encrypted output to \"{}\"\n", out.path.to_str().unwrap().cyan());
     }
 
     log!(

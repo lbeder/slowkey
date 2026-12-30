@@ -151,19 +151,19 @@ impl CheckpointData {
                 output,
                 "SlowKey Parameters".yellow(),
                 "Length".green(),
-                &opts.length.to_string().cyan(),
+                opts.length.to_string().cyan(),
                 "Scrypt".green(),
-                &opts.scrypt.log_n().to_string().cyan(),
-                &opts.scrypt.r().to_string().cyan(),
-                &opts.scrypt.p().to_string().cyan(),
+                opts.scrypt.log_n().to_string().cyan(),
+                opts.scrypt.r().to_string().cyan(),
+                opts.scrypt.p().to_string().cyan(),
                 "Argon2id".green(),
                 Argon2id::VERSION.to_string().cyan(),
-                &opts.argon2id.m_cost().to_string().cyan(),
-                &opts.argon2id.t_cost().to_string().cyan(),
+                opts.argon2id.m_cost().to_string().cyan(),
+                opts.argon2id.t_cost().to_string().cyan(),
                 "Balloon Hash".green(),
                 BalloonHash::HASH.cyan(),
-                &opts.balloon_hash.s_cost().to_string().cyan(),
-                &opts.balloon_hash.t_cost().to_string().cyan()
+                opts.balloon_hash.s_cost().to_string().cyan(),
+                opts.balloon_hash.t_cost().to_string().cyan()
             );
         }
 
