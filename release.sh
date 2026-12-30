@@ -3,6 +3,10 @@ set -e
 
 VERSION=$(cargo pkgid | sed -E 's/.*#([0-9]+\.[0-9]+\.[0-9]+).*/\1/')
 
+echo "Updating stable Rust toolchain..."
+rustup update stable
+echo "Using $(rustc --version), $(cargo clippy --version)"
+
 ./build.sh
 
 rm -rf target/*.tgz target/*.tgz.sig target/release.md
