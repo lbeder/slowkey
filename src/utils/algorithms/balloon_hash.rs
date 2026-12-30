@@ -1,7 +1,4 @@
-use balloon_hash::{
-    password_hash::{PasswordHasher, SaltString},
-    Algorithm, Balloon, Params,
-};
+use balloon_hash::{Algorithm, Balloon, Params};
 use serde::{Deserialize, Serialize};
 use sha2::Sha512;
 use std::num::NonZero;
@@ -72,6 +69,7 @@ pub struct BalloonHash<'a> {
 
 impl BalloonHash<'_> {
     pub const HASH: &'static str = "SHA512";
+    const OUTPUT_SIZE: usize = 64;
 
     pub fn new(length: usize, opts: &BalloonHashOptions) -> Self {
         Self {
@@ -88,11 +86,12 @@ impl BalloonHash<'_> {
         }
     }
 
-    pub fn hash(&self, salt: &SaltString, password: &[u8]) -> Vec<u8> {
-        match self.balloon.hash_password(password, salt).unwrap().hash {
-            Some(output) => output.as_bytes()[..self.length].to_vec(),
-            None => panic!("hash_password failed!"),
-        }
+    pub fn hash(&self, salt: &[u8], password: &[u8]) -> Vec<u8> {
+        let mut output = [0u8; Self::OUTPUT_SIZE];
+        self.balloon
+            .hash_password_into(password, salt, &mut output)
+            .expect("hash_password failed!");
+        output[..self.length].to_vec()
     }
 }
 
@@ -122,8 +121,7 @@ mod tests {
         initialize();
 
         let balloon = BalloonHash::new(length, opts);
-        let salt_string = SaltString::encode_b64(salt).unwrap();
-        let key = balloon.hash(&salt_string, password);
+        let key = balloon.hash(salt, password);
 
         assert_eq!(hex::encode(key), expected);
     }

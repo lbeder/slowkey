@@ -4,12 +4,11 @@ use crate::utils::algorithms::{
     balloon_hash::{BalloonHash, BalloonHashOptions},
     scrypt::{Scrypt, ScryptImplementation, ScryptOptions},
 };
-use balloon_hash::password_hash::SaltString;
 use criterion::{black_box, BenchmarkId, Criterion, SamplingMode};
 use crossterm::style::Stylize;
 use serde::{Deserialize, Serialize};
-use sha2::Sha512;
-use sha3::{Digest, Keccak512};
+use sha2::{Digest, Sha512};
+use sha3::Keccak512;
 use std::{path::Path, time::Duration};
 
 #[derive(PartialEq, Debug, Clone, Serialize, Deserialize)]
@@ -143,8 +142,6 @@ impl SlowKey<'_> {
             _ => offset_data.to_vec(),
         };
 
-        let salt_string = SaltString::encode_b64(salt).unwrap();
-
         for i in offset..self.iterations {
             let iteration = i as u64;
 
@@ -161,12 +158,10 @@ impl SlowKey<'_> {
                 rayon::scope(|s| {
                     s.spawn(|_| scrypt_output = self.scrypt(salt, password, iteration, &res));
                     s.spawn(|_| argon2_output = self.argon2id(salt, password, iteration, &res));
-                    s.spawn(|_| balloon_hash_output = self.balloon_hash(salt, &salt_string, password, iteration, &res));
+                    s.spawn(|_| balloon_hash_output = self.balloon_hash(salt, password, iteration, &res));
                     s.spawn(|_| scrypt_output2 = self.scrypt(salt, password, iteration, &res));
                     s.spawn(|_| argon2_output2 = self.argon2id(salt, password, iteration, &res));
-                    s.spawn(|_| {
-                        balloon_hash_output2 = self.balloon_hash(salt, &salt_string, password, iteration, &res)
-                    });
+                    s.spawn(|_| balloon_hash_output2 = self.balloon_hash(salt, password, iteration, &res));
                 });
 
                 if scrypt_output != scrypt_output2 {
@@ -185,7 +180,7 @@ impl SlowKey<'_> {
                 rayon::scope(|s| {
                     s.spawn(|_| scrypt_output = self.scrypt(salt, password, iteration, &res));
                     s.spawn(|_| argon2_output = self.argon2id(salt, password, iteration, &res));
-                    s.spawn(|_| balloon_hash_output = self.balloon_hash(salt, &salt_string, password, iteration, &res));
+                    s.spawn(|_| balloon_hash_output = self.balloon_hash(salt, password, iteration, &res));
                 });
             }
 
@@ -254,9 +249,9 @@ impl SlowKey<'_> {
             res.extend_from_slice(&iteration.to_le_bytes());
         }
 
-        let mut keccack512 = Keccak512::new();
-        keccack512.update(&res);
-        keccack512.finalize().to_vec()
+        let mut keccack512 = <Keccak512 as sha3::Digest>::new();
+        sha3::Digest::update(&mut keccack512, &res);
+        sha3::Digest::finalize(keccack512).to_vec()
     }
 
     #[inline]
@@ -284,9 +279,7 @@ impl SlowKey<'_> {
     }
 
     #[inline]
-    fn balloon_hash(
-        &self, salt: &[u8], salt_string: &SaltString, password: &[u8], iteration: u64, input: &[u8],
-    ) -> Vec<u8> {
+    fn balloon_hash(&self, salt: &[u8], password: &[u8], iteration: u64, input: &[u8]) -> Vec<u8> {
         let total_len = input.len() + salt.len() + password.len() + std::mem::size_of::<u64>();
         let mut res = Vec::with_capacity(total_len);
         res.extend_from_slice(input);
@@ -294,7 +287,7 @@ impl SlowKey<'_> {
         res.extend_from_slice(password);
         res.extend_from_slice(&iteration.to_le_bytes());
 
-        self.balloon_hash.hash(salt_string, &res)
+        self.balloon_hash.hash(salt, &res)
     }
 
     pub fn benchmark(
@@ -318,14 +311,13 @@ impl SlowKey<'_> {
 
         c.bench_with_input(BenchmarkId::new("SHA3", 1), &input, |b, data| {
             b.iter(|| {
-                let mut hasher = Keccak512::new();
-                hasher.update(black_box(data));
-                let _result = hasher.finalize();
+                let mut hasher = <Keccak512 as sha3::Digest>::new();
+                sha3::Digest::update(&mut hasher, black_box(data));
+                let _result = sha3::Digest::finalize(hasher);
             });
         });
 
         let salt = [0u8; 32];
-        let salt_string = SaltString::encode_b64(&salt).unwrap();
 
         let mut group = c.benchmark_group("Algorithms");
         group
@@ -398,7 +390,7 @@ impl SlowKey<'_> {
             &input,
             |b, data| {
                 b.iter(|| {
-                    let _result = BalloonHash::new(32, &options).hash(black_box(&salt_string), black_box(data));
+                    let _result = BalloonHash::new(32, &options).hash(black_box(&salt), black_box(data));
                 });
             },
         );
