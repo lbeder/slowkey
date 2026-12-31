@@ -571,9 +571,9 @@ Run benchmarks
 Usage: slowkey bench [OPTIONS]
 
 Options:
-      --scrypt-rc  Use rust-crypto's Scrypt implementation instead of libsodium (default)
-      --argon2-rc  Use rust-crypto's Argon2id implementation instead of libsodium (default)
-  -h, --help       Print help
+      --csv <CSV>        Optional path to write benchmark results as CSV. Results are always printed to stdout
+      --samples <SAMPLES>  Number of timed samples to collect for each memory-hard algorithm and SlowKey benchmark [default: 5]
+  -h, --help             Print help
 ```
 
 ### Running Stability Tests
@@ -1197,69 +1197,18 @@ In order to run the benchmark suite, you can run the `bench` command:
 
 > slowkey bench
 
-By default, benchmarks use libsodium implementations for Scrypt and Argon2id. You can use the `--scrypt-rc` and `--argon2-rc` flags to benchmark the rust-crypto implementations instead:
+The suite covers the full derivation path with production input sizes: SHA2 and SHA3 on the initial salt/password buffers, the SHA2+SHA3 double hash for both the initial step and an iteration step, both Scrypt backends, both Argon2id backends, Balloon Hash, SlowKey with every Scrypt/Argon2id combination, a two-iteration SlowKey run, checkpoint resume, SlowKey sanity mode, fingerprinting, checkpoint hashing, and ChaCha20-Poly1305 encrypt/decrypt.
 
-> slowkey bench --scrypt-rc --argon2-rc
+Progress and per-benchmark summaries are printed to stderr. Comparable CSV results are printed to stdout, and can also be written to a file:
 
-```sh
-Benchmarking SHA2/1
-Benchmarking SHA2/1: Warming up for 3.0000 s
-Benchmarking SHA2/1: Collecting 100 samples in estimated 5.0008 s (22M iterations)
-Benchmarking SHA2/1: Analyzing
-SHA2/1                  time:   [224.03 ns 224.52 ns 225.05 ns]
-                        change: [+0.1348% +0.7772% +1.2479%] (p = 0.00 < 0.05)
-                        Change within noise threshold.
-Found 3 outliers among 100 measurements (3.00%)
-  3 (3.00%) high mild
+> slowkey bench --csv baseline.csv
 
-Benchmarking SHA3/1
-Benchmarking SHA3/1: Warming up for 3.0000 s
-Benchmarking SHA3/1: Collecting 100 samples in estimated 5.0006 s (22M iterations)
-Benchmarking SHA3/1: Analyzing
-SHA3/1                  time:   [228.68 ns 228.91 ns 229.17 ns]
-                        change: [-2.3990% -1.4834% -0.8176%] (p = 0.00 < 0.05)
-                        Change within noise threshold.
-Found 6 outliers among 100 measurements (6.00%)
-  3 (3.00%) high mild
-  3 (3.00%) high severe
+Use the same `--samples` value when comparing runs:
 
-Benchmarking Algorithms/Scrypt (Default)/n: 1048576, r: 8, p: 1
-Benchmarking Algorithms/Scrypt (Default)/n: 1048576, r: 8, p: 1: Warming up for 3.0000 s
-Benchmarking Algorithms/Scrypt (Default)/n: 1048576, r: 8, p: 1: Collecting 10 samples in estimated 40.363 s (20 iterations)
-Benchmarking Algorithms/Scrypt (Default)/n: 1048576, r: 8, p: 1: Analyzing
-Algorithms/Scrypt (Default)/n: 1048576, r: 8, p: 1
-                        time:   [2.0214 s 2.0439 s 2.0689 s]
-                        change: [+2.6760% +4.1539% +5.5774%] (p = 0.00 < 0.05)
-                        Performance has regressed.
-Benchmarking Algorithms/Argon2id (Default)/m_cost: 2097152, t_cost: 2
-Benchmarking Algorithms/Argon2id (Default)/m_cost: 2097152, t_cost: 2: Warming up for 3.0000 s
-Benchmarking Algorithms/Argon2id (Default)/m_cost: 2097152, t_cost: 2: Collecting 10 samples in estimated 48.981 s (20 iterations)
-Benchmarking Algorithms/Argon2id (Default)/m_cost: 2097152, t_cost: 2: Analyzing
-Algorithms/Argon2id (Default)/m_cost: 2097152, t_cost: 2
-                        time:   [2.4135 s 2.4707 s 2.5275 s]
-                        change: [+2.4967% +5.0294% +7.5737%] (p = 0.00 < 0.05)
-                        Performance has regressed.
-Benchmarking Algorithms/Balloon Hash (Default)/s_cost: 131072, t_cost: 1
-Benchmarking Algorithms/Balloon Hash (Default)/s_cost: 131072, t_cost: 1: Warming up for 3.0000 s
-Benchmarking Algorithms/Balloon Hash (Default)/s_cost: 131072, t_cost: 1: Collecting 10 samples in estimated 43.529 s (20 iterations)
-Benchmarking Algorithms/Balloon Hash (Default)/s_cost: 131072, t_cost: 1: Analyzing
-Algorithms/Balloon Hash (Default)/s_cost: 131072, t_cost: 1
-                        time:   [2.1706 s 2.1747 s 2.1788 s]
-                        change: [-1.0131% -0.4052% +0.1218%] (p = 0.21 > 0.05)
-                        No change in performance detected.
-Benchmarking Algorithms/SlowKey (Default)/iterations: 1, Scrypt: (log_n: 20, r: 8, p: 1), Argon2id: (m_cost: 209...
-Benchmarking Algorithms/SlowKey (Default)/iterations: 1, Scrypt: (log_n: 20, r: 8, p: 1), Argon2id: (m_cost: 209...: Warming up for 3.0000 s
-Benchmarking Algorithms/SlowKey (Default)/iterations: 1, Scrypt: (log_n: 20, r: 8, p: 1), Argon2id: (m_cost: 209...: Collecting 10 samples in estimated 51.109 s (20 iterations)
-Benchmarking Algorithms/SlowKey (Default)/iterations: 1, Scrypt: (log_n: 20, r: 8, p: 1), Argon2id: (m_cost: 209...: Analyzing
-Algorithms/SlowKey (Default)/iterations: 1, Scrypt: (log_n: 20, r: 8, p: 1), Argon2id: (m_cost: 209...
-                        time:   [2.5249 s 2.5369 s 2.5501 s]
-                        change: [-1.1563% +0.0329% +1.1232%] (p = 0.95 > 0.05)
-                        No change in performance detected.
+> slowkey bench --samples 5 --csv optimized.csv
+> diff -u baseline.csv optimized.csv
 
-Saved benchmark reports to: "~/benchmarks"
-```
-
-An HTML report will be generated in the `benchmarks` directory, but please make sure to install `gnuplot` beforehand.
+CSV columns are `name`, `algorithm`, `implementation`, `params`, `samples`, `warmup`, `mean_ns`, `median_ns`, `min_ns`, `max_ns`, and `stddev_ns`. Times are integer nanoseconds so the files can be diffed directly.
 
 ## Stability Tests
 

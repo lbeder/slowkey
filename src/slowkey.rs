@@ -1,15 +1,15 @@
-use crate::log;
-use crate::utils::algorithms::{
-    argon2id::{Argon2id, Argon2idImplementation, Argon2idOptions},
-    balloon_hash::{BalloonHash, BalloonHashOptions},
-    scrypt::{Scrypt, ScryptImplementation, ScryptOptions},
+use crate::{
+    log,
+    utils::algorithms::{
+        argon2id::{Argon2id, Argon2idOptions},
+        balloon_hash::{BalloonHash, BalloonHashOptions},
+        scrypt::{Scrypt, ScryptOptions},
+    },
 };
-use criterion::{black_box, BenchmarkId, Criterion, SamplingMode};
 use crossterm::style::Stylize;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
 use sha3::Keccak512;
-use std::{path::Path, time::Duration};
 
 #[derive(PartialEq, Debug, Clone, Serialize, Deserialize)]
 pub struct SlowKeyOptions {
@@ -223,7 +223,7 @@ impl SlowKey<'_> {
     }
 
     #[inline]
-    fn double_hash(&self, salt: &[u8], password: &[u8], iteration: Option<u64>, input: &[u8]) -> Vec<u8> {
+    pub(crate) fn double_hash(&self, salt: &[u8], password: &[u8], iteration: Option<u64>, input: &[u8]) -> Vec<u8> {
         let total_len = input.len() + salt.len() + password.len() + iteration.map_or(0, |_| std::mem::size_of::<u64>());
         let mut res = Vec::with_capacity(total_len);
         res.extend_from_slice(input);
@@ -288,165 +288,6 @@ impl SlowKey<'_> {
         res.extend_from_slice(&iteration.to_le_bytes());
 
         self.balloon_hash.hash(salt, &res)
-    }
-
-    pub fn benchmark(
-        output_path: &Path, scrypt_implementation: ScryptImplementation, argon2_implementation: Argon2idImplementation,
-    ) {
-        let mut c = Criterion::default().output_directory(output_path);
-
-        // Just some random data
-        let input: [u8; 32] = [
-            0x8a, 0x40, 0xd0, 0xce, 0x8b, 0x69, 0x8c, 0x6b, 0xc5, 0xc3, 0xb5, 0x29, 0x80, 0xca, 0x29, 0x99, 0x91, 0xfb,
-            0xc5, 0x37, 0x98, 0xbd, 0x2e, 0x71, 0x10, 0x79, 0x8e, 0xef, 0x71, 0x04, 0xa4, 0x6c,
-        ];
-
-        c.bench_with_input(BenchmarkId::new("SHA2", 1), &input, |b, data| {
-            b.iter(|| {
-                let mut hasher = Sha512::new();
-                hasher.update(black_box(data));
-                let _result = hasher.finalize();
-            });
-        });
-
-        c.bench_with_input(BenchmarkId::new("SHA3", 1), &input, |b, data| {
-            b.iter(|| {
-                let mut hasher = <Keccak512 as sha3::Digest>::new();
-                sha3::Digest::update(&mut hasher, black_box(data));
-                let _result = sha3::Digest::finalize(hasher);
-            });
-        });
-
-        let salt = [0u8; 32];
-
-        let mut group = c.benchmark_group("Algorithms");
-        group
-            .sample_size(10)
-            .measurement_time(Duration::from_secs(30))
-            .sampling_mode(SamplingMode::Flat);
-
-        let options = ScryptOptions::new_with_implementation(
-            ScryptOptions::DEFAULT_LOG_N,
-            ScryptOptions::DEFAULT_R,
-            ScryptOptions::DEFAULT_P,
-            scrypt_implementation,
-        );
-        let implementation_str = match scrypt_implementation {
-            ScryptImplementation::Libsodium => "libsodium",
-            ScryptImplementation::RustCrypto => "rust-crypto",
-        };
-        group.bench_with_input(
-            BenchmarkId::new(
-                "Scrypt (Default)",
-                format!(
-                    "implementation: {}, log_n: {}, r: {}, p: {}",
-                    implementation_str,
-                    options.log_n(),
-                    options.r(),
-                    options.p()
-                ),
-            ),
-            &input,
-            |b, data| {
-                b.iter(|| {
-                    let _result = Scrypt::new(32, &options).hash(black_box(&salt), black_box(data));
-                });
-            },
-        );
-
-        let options = Argon2idOptions::new_with_implementation(
-            Argon2idOptions::DEFAULT_M_COST,
-            Argon2idOptions::DEFAULT_T_COST,
-            argon2_implementation,
-        );
-        let implementation_str = match argon2_implementation {
-            Argon2idImplementation::Libsodium => "libsodium",
-            Argon2idImplementation::RustCrypto => "rust-crypto",
-        };
-        group.bench_with_input(
-            BenchmarkId::new(
-                "Argon2id (Default)",
-                format!(
-                    "implementation: {}, m_cost: {}, t_cost: {}",
-                    implementation_str,
-                    options.m_cost(),
-                    options.t_cost()
-                ),
-            ),
-            &input,
-            |b, data| {
-                b.iter(|| {
-                    let _result = Argon2id::new(32, &options).hash(black_box(&salt), black_box(data));
-                });
-            },
-        );
-
-        let options = BalloonHashOptions::default();
-        group.bench_with_input(
-            BenchmarkId::new(
-                "Balloon Hash (Default)",
-                format!("s_cost: {}, t_cost: {}", options.s_cost(), options.t_cost()),
-            ),
-            &input,
-            |b, data| {
-                b.iter(|| {
-                    let _result = BalloonHash::new(32, &options).hash(black_box(&salt), black_box(data));
-                });
-            },
-        );
-
-        let scrypt_options = ScryptOptions::new_with_implementation(
-            ScryptOptions::DEFAULT_LOG_N,
-            ScryptOptions::DEFAULT_R,
-            ScryptOptions::DEFAULT_P,
-            scrypt_implementation,
-        );
-        let argon2id_options = Argon2idOptions::new_with_implementation(
-            Argon2idOptions::DEFAULT_M_COST,
-            Argon2idOptions::DEFAULT_T_COST,
-            argon2_implementation,
-        );
-        let options = SlowKeyOptions {
-            iterations: 1,
-            length: SlowKeyOptions::DEFAULT_OUTPUT_SIZE,
-            scrypt: scrypt_options,
-            argon2id: argon2id_options,
-            balloon_hash: BalloonHashOptions::default(),
-        };
-        group.bench_with_input(
-            BenchmarkId::new(
-                "SlowKey (Default)",
-                format!(
-                    "iterations: {}, Scrypt: (implementation: {}, log_n: {}, r: {}, p: {}), Argon2id: (implementation: {}, m_cost: {}, t_cost: {}), BalloonHash: (s_cost: {}, t_cost: {})",
-                    options.iterations,
-                    match options.scrypt.implementation() {
-                        ScryptImplementation::Libsodium => "libsodium",
-                        ScryptImplementation::RustCrypto => "rust-crypto",
-                    },
-                    options.scrypt.log_n(),
-                    options.scrypt.r(),
-                    options.scrypt.p(),
-                    match options.argon2id.implementation() {
-                        Argon2idImplementation::Libsodium => "libsodium",
-                        Argon2idImplementation::RustCrypto => "rust-crypto",
-                    },
-                    options.argon2id.m_cost(),
-                    options.argon2id.t_cost(),
-                    options.balloon_hash.s_cost(),
-                    options.balloon_hash.t_cost()
-                ),
-            ),
-            &input,
-            |b, data| {
-                b.iter(|| {
-                    let _result = SlowKey::new(&options).derive_key(black_box(&[0u8; 16]), black_box(data), &[], 0);
-                });
-            },
-        );
-
-        group.finish();
-
-        c.final_summary();
     }
 }
 

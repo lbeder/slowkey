@@ -8,13 +8,14 @@ extern crate libsodium_sys;
 extern crate serde;
 extern crate serde_json;
 
+mod bench;
 mod slowkey;
 mod stability;
 
-use crate::cli::DeriveOptions;
-use crate::stability::stability_test;
 use crate::{
-    slowkey::{SlowKey, SlowKeyOptions},
+    cli::DeriveOptions,
+    slowkey::SlowKeyOptions,
+    stability::stability_test,
     utils::{
         algorithms::{
             argon2id::{Argon2idImplementation, Argon2idOptions},
@@ -29,7 +30,7 @@ use crate::{
 use clap::{Parser, Subcommand};
 use mimalloc::MiMalloc;
 use stability::STABILITY_TEST_ITERATIONS;
-use std::{env, path::PathBuf};
+use std::path::PathBuf;
 
 #[global_allocator]
 static GLOBAL: MiMalloc = MiMalloc;
@@ -187,17 +188,17 @@ enum Commands {
     Bench {
         #[arg(
             long,
-            action = clap::ArgAction::SetTrue,
-            help = "Use rust-crypto's Scrypt implementation instead of libsodium (default)"
+            help = "Optional path to write benchmark results as CSV. Results are always printed to stdout"
         )]
-        scrypt_rc: bool,
+        csv: Option<PathBuf>,
 
         #[arg(
             long,
-            action = clap::ArgAction::SetTrue,
-            help = "Use rust-crypto's Argon2id implementation instead of libsodium (default)"
+            default_value = "5",
+            value_parser = clap::value_parser!(u64).range(1..),
+            help = "Number of timed samples to collect for each memory-hard algorithm and SlowKey benchmark"
         )]
-        argon2_rc: bool,
+        samples: u64,
     },
 
     #[command(about = "Run stability tests", arg_required_else_help = true)]
@@ -565,8 +566,6 @@ enum SecretsCommands {
     },
 }
 
-const BENCHMARKS_DIRECTORY: &str = "benchmarks";
-
 #[derive(PartialEq, Debug, Clone, Default)]
 pub struct DisplayOptions {
     pub base64: bool,
@@ -581,9 +580,11 @@ fn main() {
     // Initialize libsodium
     initialize();
 
-    log!("SlowKey v{VERSION}\n");
-
     let cli = Cli::parse();
+
+    if !matches!(cli.command, Commands::Bench { .. }) {
+        log!("SlowKey v{VERSION}\n");
+    }
 
     match cli.command {
         Commands::Derive {
@@ -747,24 +748,11 @@ fn main() {
             },
         },
 
-        Commands::Bench { scrypt_rc, argon2_rc } => {
-            let output_path = env::current_dir().unwrap().join(BENCHMARKS_DIRECTORY);
-
-            let scrypt_implementation = if scrypt_rc {
-                ScryptImplementation::RustCrypto
-            } else {
-                ScryptImplementation::Libsodium
-            };
-
-            let argon2_implementation = if argon2_rc {
-                Argon2idImplementation::RustCrypto
-            } else {
-                Argon2idImplementation::Libsodium
-            };
-
-            SlowKey::benchmark(&output_path, scrypt_implementation, argon2_implementation);
-
-            log!("Saved benchmark reports to: \"{}\"", output_path.display());
+        Commands::Bench { csv, samples } => {
+            bench::run(bench::BenchOptions {
+                csv_path: csv,
+                samples: samples as usize,
+            });
         },
 
         Commands::StabilityTest {
