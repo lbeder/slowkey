@@ -107,9 +107,9 @@ pub fn run(options: BenchOptions) {
         "",
         &format!("output_bits=512;input_len={}", initial_sha3_input.len()),
         || {
-            let mut hasher = <Keccak512 as sha3::Digest>::new();
-            sha3::Digest::update(&mut hasher, black_box(&initial_sha3_input));
-            black_box(sha3::Digest::finalize(hasher));
+            let mut hasher = Keccak512::new();
+            hasher.update(black_box(&initial_sha3_input));
+            black_box(hasher.finalize());
         },
     ));
 

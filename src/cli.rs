@@ -27,7 +27,7 @@ use crossterm::style::Stylize;
 use dialoguer::{theme::ColorfulTheme, Input, Password};
 use humantime::format_duration;
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
-use rand::Rng;
+use rand::RngExt;
 use sha2::{Digest, Sha512};
 use std::{
     cmp::Ordering,
@@ -405,8 +405,8 @@ pub fn generate_random_secret() -> (String, String) {
     let entropy = get_entropy();
 
     // Generate truly random data using the system's secure random number generator
-    let mut rng = rand::thread_rng();
-    let mut random_data: Vec<u8> = (0..64).map(|_| rng.gen::<u8>()).collect();
+    let mut rng = rand::rng();
+    let mut random_data: Vec<u8> = (0..64).map(|_| rng.random::<u8>()).collect();
 
     // Append the user-provided entropy to the randomly generated data
     random_data.extend_from_slice(&entropy);

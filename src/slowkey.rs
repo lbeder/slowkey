@@ -249,9 +249,9 @@ impl SlowKey<'_> {
             res.extend_from_slice(&iteration.to_le_bytes());
         }
 
-        let mut keccack512 = <Keccak512 as sha3::Digest>::new();
-        sha3::Digest::update(&mut keccack512, &res);
-        sha3::Digest::finalize(keccack512).to_vec()
+        let mut keccack512 = Keccak512::new();
+        keccack512.update(&res);
+        keccack512.finalize().to_vec()
     }
 
     #[inline]

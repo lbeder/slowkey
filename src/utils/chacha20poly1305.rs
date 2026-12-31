@@ -1,5 +1,5 @@
 use chacha20poly1305::{
-    aead::{Aead, AeadCore, KeyInit, OsRng},
+    aead::{Aead, Generate, KeyInit},
     ChaCha20Poly1305 as ChaCha20Poly1305Alg, Nonce as ChaChaNonce,
 };
 use serde::{de::DeserializeOwned, Serialize};
@@ -25,19 +25,19 @@ impl ChaCha20Poly1305 {
         }
 
         ChaCha20Poly1305 {
-            cipher: ChaCha20Poly1305Alg::new(key.into()),
+            cipher: ChaCha20Poly1305Alg::new_from_slice(key).expect("Invalid key length"),
         }
     }
 
     pub fn encrypt_raw(&self, nonce: Nonce, data: &[u8]) -> Vec<u8> {
         let nonce = match nonce {
-            Nonce::Random => ChaCha20Poly1305Alg::generate_nonce(&mut OsRng),
+            Nonce::Random => ChaChaNonce::generate(),
             Nonce::Input(nonce) => {
                 if nonce.len() != Self::NONCE_SIZE {
                     panic!("Nonce must be {} long", Self::NONCE_SIZE);
                 }
 
-                *ChaChaNonce::from_slice(nonce)
+                ChaChaNonce::try_from(nonce).expect("Invalid nonce length")
             },
         };
 
@@ -55,7 +55,10 @@ impl ChaCha20Poly1305 {
         let (raw_nonce, json) = data.split_at(Self::NONCE_SIZE);
 
         self.cipher
-            .decrypt(ChaChaNonce::from_slice(raw_nonce), json.as_ref())
+            .decrypt(
+                &ChaChaNonce::try_from(raw_nonce).expect("Invalid nonce length"),
+                json.as_ref(),
+            )
             .expect("Decryption failed")
     }
 

@@ -143,8 +143,7 @@ impl Scrypt {
         // log_n is validated in ScryptOptions::new
         let log_n: u8 = self.opts.log_n;
 
-        let params =
-            ScryptParams::new(log_n, self.opts.r, self.opts.p, self.length).expect("Invalid scrypt parameters");
+        let params = ScryptParams::new(log_n, self.opts.r, self.opts.p).expect("Invalid scrypt parameters");
 
         scrypt(password, salt, &params, &mut dk).expect("scrypt derivation failed");
 
