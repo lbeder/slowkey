@@ -32,9 +32,13 @@ In our tests, the Linux build of Slowkey runs faster than the Windows build even
 
 If long-term/parallel key stretching is not a priority, Windows is acceptable and will work fine.
 
+On Apple Silicon, use the native macOS ARM64 build. That build already enables the CPU features these KDFs benefit from, including NEON, SHA-2, and SHA-3.
+
 ### Recommendation
 
-Prefer native Linux on bare metal for best and most predictable performance.
+Prefer native Linux on bare metal for best and most predictable performance on x86 systems.
+
+On Apple Silicon, prefer native macOS with the ARM64 build.
 
 ## Linux Distributions & Kernel
 
@@ -60,7 +64,17 @@ For Argon2, libsodium worked best across both AMD and Intel in our testing.
 
 Balloon was used via a Rust-native implementation (not available in libsodium in our setup).
 
-With default parameters on an overclocked but stable Intel Core Ultra 9 285K-class system, the fastest single-instance, single iteration average speed we saw was ~1.16 seconds. Because Slowkey runs all three algorithms per iteration (usually each as a separate process thread), the slowest algorithm (often Balloon at defaults) determines iteration completion time.
+With default parameters on an overclocked but stable Intel Core Ultra 9 285K-class system, the fastest single-instance, single iteration average speed we saw was ~1.16 seconds. Because Slowkey runs all three algorithms per iteration (usually each as a separate process thread), the slowest algorithm determines iteration completion time. On that Intel system the slowest algorithm at defaults was often Balloon.
+
+On an Apple M1 Max running native macOS ARM64, Rust-native Scrypt and Rust-native Argon2id were both faster than the libsodium backends, and Balloon finished well ahead of both:
+
+- Scrypt: Rust-native ~2.05 s, libsodium ~2.22 s
+- Argon2id: Rust-native ~2.43 s, libsodium ~2.66 s
+- Balloon Hash: ~0.37 s
+- SlowKey with default libsodium backends: ~2.59 s
+- SlowKey with Rust-native Scrypt and Argon2id: ~2.45 s
+
+On that machine Argon2id was the slowest algorithm, so it set the iteration time. Switching both backends with `--scrypt-rc --argon2-rc` was the fastest measured combination.
 
 ### Recommendations
 
@@ -68,9 +82,13 @@ Intel systems: prefer libsodium scrypt + libsodium Argon2 + Rust-native Balloon.
 
 AMD systems: try Rust-native scrypt (often much better on AMD), libsodium Argon2, Rust-native Balloon.
 
+Apple Silicon systems: prefer Rust-native scrypt + Rust-native Argon2 + Rust-native Balloon. Use `--scrypt-rc --argon2-rc`.
+
 Always benchmark your hardware; backends/implementations are architecture-sensitive. As a general rule of thumb the newest generation and most high-end hardware and processor will outperform both in raw single process speed and even more so with multi-threading. Higher sustained CPU clock speeds are proportional to lower iteration times.
 
 Processor Note: CPUs with a higher PL1 sustained power draw generally achieve stronger multithreaded performance because they can maintain higher clock speeds across many cores without throttling.
+
+Apple Silicon Note: these chips have performance cores and efficiency cores. A single SlowKey instance only needs a few threads, so keep the machine on a high-power profile and avoid heavy background load that can push a KDF thread onto an efficiency core.
 
 ## Speed vs. Efficiency (single instance vs. many)
 
@@ -106,7 +124,7 @@ Ten instances created in parallel over 1 week can force ~10 weeks of serial effo
 
 ## Monitoring & Useful Tools
 
-These help you observe frequency, temps, throttling, and stability (some may already be pre-installed in your distro):
+These help you observe frequency, temps, throttling, and stability (some may already be pre-installed in your distro). On macOS, Activity Monitor is enough for a first look at CPU, memory, and thermal pressure; `powermetrics` can show package power and frequency if you need more detail.
 
 **htop**: interactive process viewer; useful to watch Slowkey instances, per-process CPU and memory usage, and thread counts.
 
@@ -180,6 +198,8 @@ Desktops: better thermals and power delivery → typically higher sustained perf
 
 Gaming laptops: can be surprisingly capable for long runs, are portable, and don’t require a UPS. For serious but convenient key stretching, a gaming laptop is the easiest path especially because they are already performance optimized and stress tested by the manufacturers as there is almost no modification/customization flexibility compared to a desktop machine.
 
+Apple Silicon desktops and MacBook Pro-class machines are a strong native option: high memory bandwidth, large unified memory, and sustained clocks under load. Prefer a machine with enough RAM for the working set of each instance; default SlowKey parameters need on the order of 3 GB per instance for Scrypt, Argon2id, and Balloon Hash together.
+
 For modest needs or single-instance runs, any decent laptop will do the job.
 
 ## What Actually Drives Performance
@@ -193,6 +213,8 @@ For modest needs or single-instance runs, any decent laptop will do the job.
 - Power, CPU and memory BIOS settings can have meaningful effects on performance (Hyperthreading/Turboboost/SpeedStep/etc...)
 
 - Thermal headroom and power limits (higher PL1 = stronger multithreaded performance)
+
+- On Apple Silicon, unified memory bandwidth and keeping KDF threads on performance cores
 
 ## Stability, Integrity & Verification
 
@@ -214,7 +236,7 @@ Consider daisy-chaining (Section 5) to avoid pushing a single box to its limits 
 
 ## Quick Checklist (TL;DR)
 
-✅ Use Linux (bare metal) when possible.
+✅ Use Linux (bare metal) when possible. On Apple Silicon, use native macOS ARM64.
 
 ✅ Start with Manjaro/Arch or Debian; try newer kernels if results lag.
 
@@ -224,11 +246,13 @@ Consider daisy-chaining (Section 5) to avoid pushing a single box to its limits 
 
 - **AMD**: Rust-native scrypt, libsodium Argon2, Rust-native Balloon
 
+- **Apple Silicon**: Rust-native scrypt, Rust-native Argon2, Rust-native Balloon (`--scrypt-rc --argon2-rc`)
+
 ✅ For speed: single instance. For efficiency: many instances (watch CPU/RAM limits).
 
 ✅ Typical caps:  ~4 instances @ 16 GB, ~10 instances @ 32 GB (defaults).
 
-✅ Useful tools: htop, lm-sensors, s-tui, thermald, cpupower, lscpu.
+✅ Useful tools: htop, lm-sensors, s-tui, thermald, cpupower, lscpu. On macOS: Activity Monitor, and `powermetrics` for frequency and power.
 
 ✅ Performance boosts: enable thermald (Intel specific), set performance governor.
 
@@ -252,13 +276,13 @@ Alternatively you can use the derive command for more fine-grained control and d
 
 2. Recommended to set governor to performance (see Section 6).
 
-3. Start htop and s-tui in side terminals.
+3. Start htop and s-tui in side terminals. On macOS, use Activity Monitor.
 
 4. Run single instance with default params; record iteration time and temps.
 
 5. Run N instances (e.g., 2, 4, 8, 10) and record total throughput and per-instance latency (iteration speed).
 
-6. Swap scrypt backend (libsodium ↔ Rust-native) and repeat on the same machine.
+6. Swap Scrypt and Argon2id backends (libsodium ↔ Rust-native) and repeat on the same machine. On Apple Silicon, include `--scrypt-rc --argon2-rc`.
 
 7. Change kernel or distro only after you have a stable baseline.
 
