@@ -568,12 +568,28 @@ This allows you to use a derived key from a previous derivation as the encryptio
 ```sh
 Run benchmarks
 
-Usage: slowkey bench [OPTIONS]
+Usage: slowkey bench [OPTIONS] [COMMAND]
+
+Commands:
+  compare  Compare two benchmark CSV files and print absolute and percent changes
 
 Options:
-      --csv <CSV>        Optional path to write benchmark results as CSV. Results are always printed to stdout
+      --csv <CSV>          Optional path to write benchmark results as CSV. Results are always printed to stdout
       --samples <SAMPLES>  Number of timed samples to collect for each memory-hard algorithm and SlowKey benchmark [default: 5]
-  -h, --help             Print help
+  -h, --help               Print help
+```
+
+```sh
+Compare two benchmark CSV files and print absolute and percent changes
+
+Usage: slowkey bench compare <BASELINE> <CANDIDATE>
+
+Arguments:
+  <BASELINE>   Baseline benchmark CSV file
+  <CANDIDATE>  Candidate benchmark CSV file
+
+Options:
+  -h, --help  Print help
 ```
 
 ### Running Stability Tests
@@ -1206,9 +1222,9 @@ Progress and per-benchmark summaries are printed to stderr. Comparable CSV resul
 Use the same `--samples` value when comparing runs:
 
 > slowkey bench --samples 5 --csv optimized.csv
-> diff -u baseline.csv optimized.csv
+> slowkey bench compare baseline.csv optimized.csv
 
-CSV columns are `name`, `algorithm`, `implementation`, `params`, `samples`, `warmup`, `mean_ns`, `median_ns`, `min_ns`, `max_ns`, and `stddev_ns`. Times are integer nanoseconds so the files can be diffed directly.
+The compare command matches rows by benchmark `name` and prints median times with absolute and percent changes. Negative deltas mean the candidate run is faster. CSV columns remain `name`, `algorithm`, `implementation`, `params`, `samples`, `warmup`, `mean_ns`, `median_ns`, `min_ns`, `max_ns`, and `stddev_ns`. Times are stored as integer nanoseconds.
 
 ## Stability Tests
 

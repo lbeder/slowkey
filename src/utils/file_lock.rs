@@ -1,7 +1,9 @@
 use fs2::FileExt;
-use std::fs::File;
-use std::io::{self};
-use std::path::Path;
+use std::{
+    fs::File,
+    io::{self},
+    path::Path,
+};
 
 pub struct FileLock {
     file: File,

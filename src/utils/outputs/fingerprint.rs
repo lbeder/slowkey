@@ -1,6 +1,4 @@
-use crate::color_hash;
-use crate::log;
-use crate::slowkey::SlowKeyOptions;
+use crate::{color_hash, log, slowkey::SlowKeyOptions};
 use crossterm::style::Stylize;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -68,11 +66,13 @@ impl Fingerprint {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::slowkey::SlowKeyOptions;
-    use crate::utils::algorithms::{
-        argon2id::Argon2idOptions,
-        balloon_hash::BalloonHashOptions,
-        scrypt::{ScryptImplementation, ScryptOptions},
+    use crate::{
+        slowkey::SlowKeyOptions,
+        utils::algorithms::{
+            argon2id::Argon2idOptions,
+            balloon_hash::BalloonHashOptions,
+            scrypt::{ScryptImplementation, ScryptOptions},
+        },
     };
     use rstest::rstest;
 

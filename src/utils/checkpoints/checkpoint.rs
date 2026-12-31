@@ -1,6 +1,6 @@
 use super::version::Version;
-use crate::log;
 use crate::{
+    log,
     slowkey::{SlowKey, SlowKeyOptions},
     utils::{
         algorithms::{

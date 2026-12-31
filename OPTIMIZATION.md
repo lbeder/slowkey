@@ -240,7 +240,7 @@ Consider daisy-chaining (Section 5) to avoid pushing a single box to its limits 
 
 ### Using the `bench` Command
 
-The bench command performs an exhaustive pass over hashes with production input sizes, both Scrypt and Argon2id backends, Balloon Hash, SlowKey with every backend combination, a two-iteration SlowKey run, checkpoint resume, sanity mode, and the auxiliary crypto used around derivation. Results are emitted as CSV on stdout and can also be written with `--csv` so later runs can be compared with a plain diff.
+The bench command performs an exhaustive pass over hashes with production input sizes, both Scrypt and Argon2id backends, Balloon Hash, SlowKey with every backend combination, a two-iteration SlowKey run, checkpoint resume, sanity mode, and the auxiliary crypto used around derivation. Results are emitted as CSV on stdout and can also be written with `--csv`. Compare two saved runs with `slowkey bench compare baseline.csv optimized.csv`, which prints a table of median times plus absolute and percent changes.
 
 ### Using the Stability-test or Derive Command
 

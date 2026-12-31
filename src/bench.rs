@@ -13,7 +13,14 @@ use crate::{
 };
 use sha2::{Digest, Sha256, Sha512};
 use sha3::Keccak512;
-use std::{fs::File, hint::black_box, io::Write, path::PathBuf, time::Instant};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    hint::black_box,
+    io::Write,
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 const HASH_SAMPLES: usize = 20;
 const HASH_WARMUP: usize = 3;
@@ -375,6 +382,15 @@ pub fn run(options: BenchOptions) {
     }
 }
 
+pub fn compare(baseline_path: &Path, candidate_path: &Path) {
+    let baseline = read_csv(baseline_path);
+    let candidate = read_csv(candidate_path);
+    print!(
+        "{}",
+        comparison_table(baseline_path, candidate_path, &baseline, &candidate)
+    );
+}
+
 fn concat_slices(parts: &[&[u8]]) -> Vec<u8> {
     let mut output = Vec::with_capacity(parts.iter().map(|part| part.len()).sum());
     for part in parts {
@@ -625,6 +641,226 @@ fn csv_escape(value: &str) -> String {
     }
 }
 
+fn read_csv(path: &Path) -> Vec<BenchResult> {
+    let contents =
+        fs::read_to_string(path).unwrap_or_else(|err| panic!("Failed to read CSV file {}: {err}", path.display()));
+    parse_csv(&contents).unwrap_or_else(|err| panic!("Failed to parse CSV file {}: {err}", path.display()))
+}
+
+fn parse_csv(contents: &str) -> Result<Vec<BenchResult>, String> {
+    let mut lines = contents.lines().filter(|line| !line.is_empty());
+    let header = lines.next().ok_or_else(|| "CSV file is empty".to_string())?;
+    if header != "name,algorithm,implementation,params,samples,warmup,mean_ns,median_ns,min_ns,max_ns,stddev_ns" {
+        return Err(format!("unexpected CSV header: {header}"));
+    }
+
+    let mut results = Vec::new();
+    for (index, line) in lines.enumerate() {
+        let fields = parse_csv_line(line).map_err(|err| format!("line {}: {err}", index + 2))?;
+        if fields.len() != 11 {
+            return Err(format!(
+                "line {}: expected 11 columns, found {}",
+                index + 2,
+                fields.len()
+            ));
+        }
+
+        results.push(BenchResult {
+            name: fields[0].clone(),
+            algorithm: fields[1].clone(),
+            implementation: fields[2].clone(),
+            params: fields[3].clone(),
+            samples: parse_usize(&fields[4], index + 2, "samples")?,
+            warmup: parse_usize(&fields[5], index + 2, "warmup")?,
+            mean_ns: parse_u128(&fields[6], index + 2, "mean_ns")?,
+            median_ns: parse_u128(&fields[7], index + 2, "median_ns")?,
+            min_ns: parse_u128(&fields[8], index + 2, "min_ns")?,
+            max_ns: parse_u128(&fields[9], index + 2, "max_ns")?,
+            stddev_ns: parse_u128(&fields[10], index + 2, "stddev_ns")?,
+        });
+    }
+
+    if results.is_empty() {
+        return Err("CSV file contains no benchmark rows".to_string());
+    }
+
+    Ok(results)
+}
+
+fn parse_csv_line(line: &str) -> Result<Vec<String>, String> {
+    let mut fields = Vec::new();
+    let mut current = String::new();
+    let mut chars = line.chars().peekable();
+    let mut in_quotes = false;
+
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' if in_quotes => {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    current.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            },
+            '"' => in_quotes = true,
+            ',' if !in_quotes => {
+                fields.push(std::mem::take(&mut current));
+            },
+            _ => current.push(ch),
+        }
+    }
+
+    if in_quotes {
+        return Err("unterminated quoted field".to_string());
+    }
+
+    fields.push(current);
+    Ok(fields)
+}
+
+fn parse_usize(value: &str, line: usize, column: &str) -> Result<usize, String> {
+    value
+        .parse()
+        .map_err(|_| format!("line {line}: invalid {column} value '{value}'"))
+}
+
+fn parse_u128(value: &str, line: usize, column: &str) -> Result<u128, String> {
+    value
+        .parse()
+        .map_err(|_| format!("line {line}: invalid {column} value '{value}'"))
+}
+
+fn comparison_table(
+    baseline_path: &Path, candidate_path: &Path, baseline: &[BenchResult], candidate: &[BenchResult],
+) -> String {
+    let mut candidate_by_name = candidate
+        .iter()
+        .map(|result| (result.name.as_str(), result))
+        .collect::<BTreeMap<_, _>>();
+
+    let mut rows = Vec::new();
+    for baseline_result in baseline {
+        match candidate_by_name.remove(baseline_result.name.as_str()) {
+            Some(candidate_result) => {
+                if baseline_result.params != candidate_result.params
+                    || baseline_result.samples != candidate_result.samples
+                {
+                    eprintln!(
+                        "Warning: {} has different params or sample counts between the two CSV files",
+                        baseline_result.name
+                    );
+                }
+                rows.push(ComparisonRow::matched(baseline_result, candidate_result));
+            },
+            None => rows.push(ComparisonRow::missing_candidate(baseline_result)),
+        }
+    }
+
+    for candidate_result in candidate_by_name.into_values() {
+        rows.push(ComparisonRow::missing_baseline(candidate_result));
+    }
+
+    let name_width = rows
+        .iter()
+        .map(|row| row.name.len())
+        .max()
+        .unwrap_or(4)
+        .max("name".len());
+    let baseline_width = column_width("baseline", rows.iter().map(|row| row.baseline.as_str()));
+    let candidate_width = column_width("candidate", rows.iter().map(|row| row.candidate.as_str()));
+    let delta_width = column_width("delta", rows.iter().map(|row| row.delta.as_str()));
+    let change_width = column_width("change", rows.iter().map(|row| row.change.as_str()));
+
+    let mut output = String::new();
+    output.push_str(&format!(
+        "Comparing median times\nbaseline:  {}\ncandidate: {}\nNegative values mean the candidate is faster.\n\n",
+        baseline_path.display(),
+        candidate_path.display()
+    ));
+    output.push_str(&format!(
+        "{:<name_width$}  {:>baseline_width$}  {:>candidate_width$}  {:>delta_width$}  {:>change_width$}\n",
+        "name", "baseline", "candidate", "delta", "change"
+    ));
+    output.push_str(&format!(
+        "{:-<name_width$}  {:-<baseline_width$}  {:-<candidate_width$}  {:-<delta_width$}  {:-<change_width$}\n",
+        "", "", "", "", ""
+    ));
+
+    for row in rows {
+        output.push_str(&format!(
+            "{:<name_width$}  {:>baseline_width$}  {:>candidate_width$}  {:>delta_width$}  {:>change_width$}\n",
+            row.name, row.baseline, row.candidate, row.delta, row.change
+        ));
+    }
+
+    output
+}
+
+fn column_width<'a>(header: &str, values: impl Iterator<Item = &'a str>) -> usize {
+    values.map(str::len).max().unwrap_or(0).max(header.len())
+}
+
+struct ComparisonRow {
+    name: String,
+    baseline: String,
+    candidate: String,
+    delta: String,
+    change: String,
+}
+
+impl ComparisonRow {
+    fn matched(baseline: &BenchResult, candidate: &BenchResult) -> Self {
+        let delta_ns = candidate.median_ns as i128 - baseline.median_ns as i128;
+        Self {
+            name: baseline.name.clone(),
+            baseline: format_duration_ns(baseline.median_ns),
+            candidate: format_duration_ns(candidate.median_ns),
+            delta: format_delta_ns(delta_ns),
+            change: format_delta_pct(baseline.median_ns, candidate.median_ns),
+        }
+    }
+
+    fn missing_candidate(baseline: &BenchResult) -> Self {
+        Self {
+            name: baseline.name.clone(),
+            baseline: format_duration_ns(baseline.median_ns),
+            candidate: "-".to_string(),
+            delta: "-".to_string(),
+            change: "missing".to_string(),
+        }
+    }
+
+    fn missing_baseline(candidate: &BenchResult) -> Self {
+        Self {
+            name: candidate.name.clone(),
+            baseline: "-".to_string(),
+            candidate: format_duration_ns(candidate.median_ns),
+            delta: "-".to_string(),
+            change: "new".to_string(),
+        }
+    }
+}
+
+fn format_delta_ns(delta_ns: i128) -> String {
+    if delta_ns == 0 {
+        "0 ns".to_string()
+    } else if delta_ns > 0 {
+        format!("+{}", format_duration_ns(delta_ns as u128))
+    } else {
+        format!("-{}", format_duration_ns(delta_ns.unsigned_abs()))
+    }
+}
+
+fn format_delta_pct(baseline_ns: u128, candidate_ns: u128) -> String {
+    if baseline_ns == 0 {
+        "n/a".to_string()
+    } else {
+        let pct = (candidate_ns as f64 - baseline_ns as f64) / baseline_ns as f64 * 100.0;
+        format!("{pct:+.2}%")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -674,5 +910,59 @@ mod tests {
 SlowKey/libsodium/libsodium,SlowKey,scrypt=libsodium;argon2id=libsodium,iterations=1;length=32,5,1,10,9,8,12,1\n"
         );
         assert_eq!(csv_escape("a,b"), "\"a,b\"");
+    }
+
+    #[test]
+    fn parse_csv_round_trip() {
+        let csv = results_to_csv(&[BenchResult {
+            name: "SlowKey/libsodium/libsodium".to_string(),
+            algorithm: "SlowKey".to_string(),
+            implementation: "scrypt=libsodium;argon2id=libsodium".to_string(),
+            params: "iterations=1;length=32".to_string(),
+            samples: 5,
+            warmup: 1,
+            mean_ns: 10,
+            median_ns: 9,
+            min_ns: 8,
+            max_ns: 12,
+            stddev_ns: 1,
+        }]);
+
+        let parsed = parse_csv(&csv).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].name, "SlowKey/libsodium/libsodium");
+        assert_eq!(parsed[0].median_ns, 9);
+    }
+
+    #[test]
+    fn comparison_table_shows_absolute_and_percent_changes() {
+        let baseline = parse_csv(
+            "name,algorithm,implementation,params,samples,warmup,mean_ns,median_ns,min_ns,max_ns,stddev_ns\n\
+Scrypt/libsodium,Scrypt,libsodium,log_n=20,5,1,2000000000,2000000000,2000000000,2000000000,0\n\
+SHA2-256,SHA2,,output_bits=256,20,3,28,28,26,30,1\n",
+        )
+        .unwrap();
+        let candidate = parse_csv(
+            "name,algorithm,implementation,params,samples,warmup,mean_ns,median_ns,min_ns,max_ns,stddev_ns\n\
+Scrypt/libsodium,Scrypt,libsodium,log_n=20,5,1,1800000000,1800000000,1800000000,1800000000,0\n\
+SHA2-256,SHA2,,output_bits=256,20,3,28,28,26,30,1\n",
+        )
+        .unwrap();
+
+        let table = comparison_table(
+            Path::new("baseline.csv"),
+            Path::new("optimized.csv"),
+            &baseline,
+            &candidate,
+        );
+
+        assert!(table.contains("Scrypt/libsodium"));
+        assert!(table.contains("2.000 s"));
+        assert!(table.contains("1.800 s"));
+        assert!(table.contains("-200.000 ms"));
+        assert!(table.contains("-10.00%"));
+        assert!(table.contains("0 ns"));
+        assert!(table.contains("+0.00%"));
+        assert!(table.contains("Negative values mean the candidate is faster."));
     }
 }

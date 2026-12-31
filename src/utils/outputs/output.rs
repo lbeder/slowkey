@@ -1,6 +1,6 @@
 use super::{fingerprint::Fingerprint, version::Version};
-use crate::log;
 use crate::{
+    log,
     slowkey::{SlowKey, SlowKeyOptions},
     utils::chacha20poly1305::{ChaCha20Poly1305, Nonce},
     DisplayOptions,

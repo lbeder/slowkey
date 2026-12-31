@@ -1,23 +1,25 @@
-use crate::log;
-use crate::slowkey::{SlowKey, SlowKeyOptions};
-use crate::utils::{
-    algorithms::{argon2id::Argon2idOptions, balloon_hash::BalloonHashOptions, scrypt::ScryptOptions},
-    chacha20poly1305::ChaCha20Poly1305,
-    checkpoints::{
-        checkpoint::{Checkpoint, CheckpointData, CheckpointSlowKeyOptions, OpenCheckpointOptions, SlowKeyData},
-        version::Version,
+use crate::{
+    log,
+    slowkey::{SlowKey, SlowKeyOptions},
+    utils::{
+        algorithms::{argon2id::Argon2idOptions, balloon_hash::BalloonHashOptions, scrypt::ScryptOptions},
+        chacha20poly1305::ChaCha20Poly1305,
+        checkpoints::{
+            checkpoint::{Checkpoint, CheckpointData, CheckpointSlowKeyOptions, OpenCheckpointOptions, SlowKeyData},
+            version::Version,
+        },
+        file_lock::FileLock,
+        inputs::{
+            secret::{Secret, SecretData, SecretInnerData, SecretOptions},
+            version::Version as SecretVersion,
+        },
+        outputs::{
+            fingerprint::Fingerprint,
+            output::{OpenOutputOptions, Output},
+        },
     },
-    file_lock::FileLock,
-    inputs::{
-        secret::{Secret, SecretData, SecretInnerData, SecretOptions},
-        version::Version as SecretVersion,
-    },
-    outputs::{
-        fingerprint::Fingerprint,
-        output::{OpenOutputOptions, Output},
-    },
+    warning,
 };
-use crate::warning;
 
 const DAISY_OUTPUT_PREFIX: &str = "output_";
 

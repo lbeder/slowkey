@@ -1,6 +1,8 @@
 use super::version::Version;
-use crate::log;
-use crate::utils::chacha20poly1305::{ChaCha20Poly1305, Nonce};
+use crate::{
+    log,
+    utils::chacha20poly1305::{ChaCha20Poly1305, Nonce},
+};
 use crossterm::style::Stylize;
 use serde::{Deserialize, Serialize};
 use std::{

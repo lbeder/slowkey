@@ -199,6 +199,9 @@ enum Commands {
             help = "Number of timed samples to collect for each memory-hard algorithm and SlowKey benchmark"
         )]
         samples: u64,
+
+        #[command(subcommand)]
+        command: Option<BenchCommands>,
     },
 
     #[command(about = "Run stability tests", arg_required_else_help = true)]
@@ -357,6 +360,18 @@ enum Commands {
             required = true
         )]
         secrets: Vec<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum BenchCommands {
+    #[command(about = "Compare two benchmark CSV files and print absolute and percent changes")]
+    Compare {
+        #[arg(help = "Baseline benchmark CSV file")]
+        baseline: PathBuf,
+
+        #[arg(help = "Candidate benchmark CSV file")]
+        candidate: PathBuf,
     },
 }
 
@@ -748,11 +763,16 @@ fn main() {
             },
         },
 
-        Commands::Bench { csv, samples } => {
-            bench::run(bench::BenchOptions {
-                csv_path: csv,
-                samples: samples as usize,
-            });
+        Commands::Bench { csv, samples, command } => match command {
+            Some(BenchCommands::Compare { baseline, candidate }) => {
+                bench::compare(&baseline, &candidate);
+            },
+            None => {
+                bench::run(bench::BenchOptions {
+                    csv_path: csv,
+                    samples: samples as usize,
+                });
+            },
         },
 
         Commands::StabilityTest {
