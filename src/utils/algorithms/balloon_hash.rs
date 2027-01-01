@@ -1,7 +1,10 @@
 use balloon_hash::{Algorithm, Balloon, Params};
 use serde::{Deserialize, Serialize};
-use sha2::Sha512;
-use std::num::NonZero;
+use sha2::{
+    digest::{array::Array, typenum::U64},
+    Sha512,
+};
+use std::{cell::RefCell, num::NonZero};
 
 #[derive(PartialEq, Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct BalloonHashOptions {
@@ -64,7 +67,12 @@ impl Default for BalloonHashOptions {
 
 pub struct BalloonHash<'a> {
     length: usize,
+    s_cost: usize,
     balloon: Balloon<'a, Sha512>,
+}
+
+thread_local! {
+    static BALLOON_BLOCKS: RefCell<Vec<Array<u8, U64>>> = const { RefCell::new(Vec::new()) };
 }
 
 impl BalloonHash<'_> {
@@ -74,6 +82,7 @@ impl BalloonHash<'_> {
     pub fn new(length: usize, opts: &BalloonHashOptions) -> Self {
         Self {
             length,
+            s_cost: opts.s_cost as usize,
             balloon: Balloon::<Sha512>::new(
                 Algorithm::Balloon,
                 Params {
@@ -88,9 +97,17 @@ impl BalloonHash<'_> {
 
     pub fn hash(&self, salt: &[u8], password: &[u8]) -> Vec<u8> {
         let mut output = [0u8; Self::OUTPUT_SIZE];
-        self.balloon
-            .hash_password_into(password, salt, &mut output)
-            .expect("hash_password failed!");
+        BALLOON_BLOCKS.with(|blocks| {
+            let mut blocks = blocks.borrow_mut();
+            if blocks.len() != self.s_cost {
+                blocks.clear();
+                blocks.resize(self.s_cost, Array::default());
+            }
+
+            self.balloon
+                .hash_password_into_with_memory(password, salt, blocks.as_mut_slice(), &mut output)
+                .expect("hash_password failed!");
+        });
         output[..self.length].to_vec()
     }
 }

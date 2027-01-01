@@ -1,6 +1,10 @@
+use super::scrypt_block_mix::{scrypt_block_mix, shuffle_in, shuffle_out};
 use libsodium_sys;
-use scrypt::{scrypt, Params as ScryptParams};
+use pbkdf2::pbkdf2_hmac;
+use scrypt::Params as ScryptParams;
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+use std::cell::RefCell;
 
 #[derive(PartialEq, Debug, Clone, Copy, Serialize, Deserialize)]
 pub enum ScryptImplementation {
@@ -143,11 +147,86 @@ impl Scrypt {
         // log_n is validated in ScryptOptions::new
         let log_n: u8 = self.opts.log_n;
 
-        let params = ScryptParams::new(log_n, self.opts.r, self.opts.p).expect("Invalid scrypt parameters");
+        ScryptParams::new(log_n, self.opts.r, self.opts.p).expect("Invalid scrypt parameters");
 
-        scrypt(password, salt, &params, &mut dk).expect("scrypt derivation failed");
+        scrypt_with_workspace(password, salt, log_n, self.opts.r, self.opts.p, &mut dk);
 
         dk.to_vec()
+    }
+}
+
+struct ScryptWorkspace {
+    b: Vec<u8>,
+    v: Vec<u8>,
+    t: Vec<u8>,
+}
+
+thread_local! {
+    static SCRYPT_WORKSPACE: RefCell<ScryptWorkspace> = const {
+        RefCell::new(ScryptWorkspace {
+            b: Vec::new(),
+            v: Vec::new(),
+            t: Vec::new(),
+        })
+    };
+}
+
+fn scrypt_with_workspace(password: &[u8], salt: &[u8], log_n: u8, r: u32, p: u32, output: &mut [u8]) {
+    let n = 1 << log_n;
+    let r128 = (r as usize) * 128;
+    let pr128 = (p as usize) * r128;
+    let nr128 = n * r128;
+
+    SCRYPT_WORKSPACE.with(|workspace| {
+        let mut workspace = workspace.borrow_mut();
+        resize_buffer(&mut workspace.b, pr128);
+        resize_buffer(&mut workspace.v, nr128);
+        resize_buffer(&mut workspace.t, r128);
+
+        pbkdf2_hmac::<Sha256>(password, salt, 1, &mut workspace.b);
+
+        let ScryptWorkspace { b, v, t } = &mut *workspace;
+        for chunk in b.chunks_mut(r128) {
+            scrypt_ro_mix(chunk, v, t, n);
+        }
+
+        pbkdf2_hmac::<Sha256>(password, b, 1, output);
+    });
+}
+
+fn resize_buffer(buffer: &mut Vec<u8>, len: usize) {
+    if buffer.len() != len {
+        buffer.resize(len, 0);
+    }
+}
+
+fn scrypt_ro_mix(b: &mut [u8], v: &mut [u8], t: &mut [u8], n: usize) {
+    fn integerify(x: &[u8], n: usize) -> usize {
+        let mask = n - 1;
+        let t = u32::from_le_bytes(x[x.len() - 64..x.len() - 60].try_into().expect("incorrect length"));
+        (t as usize) & mask
+    }
+
+    let len = b.len();
+    shuffle_in(b);
+
+    for chunk in v.chunks_mut(len) {
+        chunk.copy_from_slice(b);
+        scrypt_block_mix(chunk, b);
+    }
+
+    for _ in 0..n {
+        let j = integerify(b, n);
+        xor(b, &v[j * len..(j + 1) * len], t);
+        scrypt_block_mix(t, b);
+    }
+
+    shuffle_out(b);
+}
+
+fn xor(x: &[u8], y: &[u8], output: &mut [u8]) {
+    for ((out, &x_i), &y_i) in output.iter_mut().zip(x.iter()).zip(y.iter()) {
+        *out = x_i ^ y_i;
     }
 }
 

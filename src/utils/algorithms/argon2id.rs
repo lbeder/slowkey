@@ -1,6 +1,7 @@
-use argon2::{Argon2, ParamsBuilder, Version};
+use argon2::{Argon2, Block, Params, ParamsBuilder, Version};
 use libsodium_sys::{crypto_pwhash_ALG_ARGON2ID13, crypto_pwhash_argon2id};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 
 #[derive(PartialEq, Debug, Clone, Copy, Serialize, Deserialize)]
 pub enum Argon2idImplementation {
@@ -108,6 +109,11 @@ impl Default for Argon2idOptions {
 pub struct Argon2id {
     length: usize,
     opts: Argon2idOptions,
+    rust_crypto: Option<(Params, Argon2<'static>)>,
+}
+
+thread_local! {
+    static ARGON2_BLOCKS: RefCell<Vec<Block>> = const { RefCell::new(Vec::new()) };
 }
 
 impl Argon2id {
@@ -115,7 +121,27 @@ impl Argon2id {
     const BYTES_IN_KIB: usize = 1 << 10;
 
     pub fn new(length: usize, opts: &Argon2idOptions) -> Self {
-        Self { length, opts: *opts }
+        let rust_crypto = if opts.implementation == Argon2idImplementation::RustCrypto {
+            let params = ParamsBuilder::new()
+                .m_cost(opts.m_cost)
+                .t_cost(opts.t_cost)
+                .p_cost(opts.p_cost)
+                .output_len(length)
+                .build()
+                .expect("Invalid argon2 parameters");
+            Some((
+                params.clone(),
+                Argon2::new(argon2::Algorithm::Argon2id, Version::V0x13, params),
+            ))
+        } else {
+            None
+        };
+
+        Self {
+            length,
+            opts: *opts,
+            rust_crypto,
+        }
     }
 
     pub fn hash(&self, salt: &[u8], password: &[u8]) -> Vec<u8> {
@@ -150,19 +176,20 @@ impl Argon2id {
 
     fn hash_rust_crypto(&self, salt: &[u8], password: &[u8]) -> Vec<u8> {
         let mut dk = vec![0; self.length];
+        let (params, argon2) = self.rust_crypto.as_ref().expect("rust-crypto Argon2id state");
+        let block_count = params.block_count();
 
-        let params = ParamsBuilder::new()
-            .m_cost(self.opts.m_cost)
-            .t_cost(self.opts.t_cost)
-            .p_cost(self.opts.p_cost)
-            .output_len(self.length)
-            .build()
-            .expect("Invalid argon2 parameters");
+        ARGON2_BLOCKS.with(|blocks| {
+            let mut blocks = blocks.borrow_mut();
+            if blocks.len() != block_count {
+                blocks.clear();
+                blocks.resize(block_count, Block::new());
+            }
 
-        let argon2 = Argon2::new(argon2::Algorithm::Argon2id, Version::V0x13, params);
-        argon2
-            .hash_password_into(password, salt, &mut dk)
-            .expect("argon2 derivation failed");
+            argon2
+                .hash_password_into_with_memory(password, salt, &mut dk, blocks.as_mut_slice())
+                .expect("argon2 derivation failed");
+        });
 
         dk.to_vec()
     }

@@ -24,7 +24,9 @@ indicatif = "0.18.6"
 libsodium-sys-stable = { version = "1.25.0", features = ["optimized"] }
 mimalloc = { version = "3.7.3", default-features = false }
 rand = "0.10.5"
+pbkdf2 = "0.13.0"
 rayon = "1.12.0"
+salsa20 = "0.11.0"
 scrypt = "0.12.0"
 argon2 = "0.6.0"
 serde = { version = "1.0.230", features = ["derive"] }
