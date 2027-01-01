@@ -1,3 +1,5 @@
+#[cfg(target_arch = "aarch64")]
+use super::scrypt_block_mix::scrypt_block_mix_xor;
 use super::scrypt_block_mix::{scrypt_block_mix, shuffle_in, shuffle_out};
 use libsodium_sys;
 use pbkdf2::pbkdf2_hmac;
@@ -217,16 +219,50 @@ fn scrypt_ro_mix(b: &mut [u8], v: &mut [u8], t: &mut [u8], n: usize) {
 
     for _ in 0..n {
         let j = integerify(b, n);
-        xor(b, &v[j * len..(j + 1) * len], t);
-        scrypt_block_mix(t, b);
+        let vj = &v[j * len..(j + 1) * len];
+        prefetch_read(vj);
+        #[cfg(target_arch = "aarch64")]
+        {
+            scrypt_block_mix_xor(b, vj, t);
+            b.copy_from_slice(t);
+        }
+        #[cfg(not(target_arch = "aarch64"))]
+        {
+            xor(b, vj, t);
+            scrypt_block_mix(t, b);
+        }
     }
 
     shuffle_out(b);
 }
 
+#[cfg(not(target_arch = "aarch64"))]
 fn xor(x: &[u8], y: &[u8], output: &mut [u8]) {
     for ((out, &x_i), &y_i) in output.iter_mut().zip(x.iter()).zip(y.iter()) {
         *out = x_i ^ y_i;
+    }
+}
+
+#[inline(always)]
+fn prefetch_read(bytes: &[u8]) {
+    #[cfg(target_arch = "aarch64")]
+    {
+        let ptr = bytes.as_ptr();
+        let mut offset = 0;
+        while offset < bytes.len() {
+            unsafe {
+                core::arch::asm!(
+                    "prfm pldl1keep, [{ptr}]",
+                    ptr = in(reg) ptr.add(offset),
+                    options(nostack, preserves_flags, readonly)
+                );
+            }
+            offset += 128;
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let _ = bytes;
     }
 }
 

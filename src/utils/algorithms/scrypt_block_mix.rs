@@ -1,7 +1,9 @@
 //! Scrypt BlockMix used with reusable ROMix workspaces.
 //!
 //! The x86 SSE2 path follows the RustCrypto `scrypt` crate so reused buffers
-//! keep the same output and the same SIMD kernel.
+//! keep the same output and the same SIMD kernel. On aarch64 the scalar
+//! Salsa20/8 kernel is kept: a 4-wide NEON BlockMix serializes the four
+//! column chains that the out-of-order core already runs in parallel.
 
 #[cfg(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "sse2"))]
 mod pivot {
@@ -122,8 +124,135 @@ pub(crate) fn shuffle_in(_input: &mut [u8]) {}
 #[cfg(not(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "sse2")))]
 pub(crate) fn shuffle_out(_input: &mut [u8]) {}
 
-#[cfg(not(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "sse2")))]
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
 pub(crate) fn scrypt_block_mix(input: &[u8], output: &mut [u8]) {
+    scalar::scrypt_block_mix(input, output);
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+pub(crate) fn scrypt_block_mix_xor(x: &[u8], y: &[u8], output: &mut [u8]) {
+    scalar::scrypt_block_mix_xor(x, y, output);
+}
+
+#[cfg(all(
+    not(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "sse2")),
+    not(target_arch = "aarch64")
+))]
+pub(crate) fn scrypt_block_mix(input: &[u8], output: &mut [u8]) {
+    salsa_crate::scrypt_block_mix(input, output);
+}
+
+#[cfg(any(test, target_arch = "aarch64"))]
+mod scalar {
+    #[inline(always)]
+    fn load_u32x16(bytes: &[u8]) -> [u32; 16] {
+        let mut words = [0u32; 16];
+        for (chunk, word) in bytes.as_chunks::<4>().0.iter().zip(words.iter_mut()) {
+            *word = u32::from_le_bytes(*chunk);
+        }
+        words
+    }
+
+    #[inline(always)]
+    fn store_u32x16(words: &[u32; 16], bytes: &mut [u8]) {
+        for (chunk, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(words.iter()) {
+            *chunk = word.to_le_bytes();
+        }
+    }
+
+    #[inline(always)]
+    fn quarter_round(state: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
+        state[b] ^= state[a].wrapping_add(state[d]).rotate_left(7);
+        state[c] ^= state[b].wrapping_add(state[a]).rotate_left(9);
+        state[d] ^= state[c].wrapping_add(state[b]).rotate_left(13);
+        state[a] ^= state[d].wrapping_add(state[c]).rotate_left(18);
+    }
+
+    #[inline(always)]
+    fn salsa20_8(state: &mut [u32; 16]) {
+        let original = *state;
+
+        for _ in 0..4 {
+            quarter_round(state, 0, 4, 8, 12);
+            quarter_round(state, 5, 9, 13, 1);
+            quarter_round(state, 10, 14, 2, 6);
+            quarter_round(state, 15, 3, 7, 11);
+
+            quarter_round(state, 0, 1, 2, 3);
+            quarter_round(state, 5, 6, 7, 4);
+            quarter_round(state, 10, 11, 8, 9);
+            quarter_round(state, 15, 12, 13, 14);
+        }
+
+        for (word, original) in state.iter_mut().zip(original.iter()) {
+            *word = word.wrapping_add(*original);
+        }
+    }
+
+    #[inline(always)]
+    fn mix_chunks(
+        mut x: [u32; 16], input_len: usize, output: &mut [u8], mut xor_chunk: impl FnMut(usize, &mut [u32; 16]),
+    ) {
+        let chunks = input_len / 64;
+        for i in 0..chunks {
+            xor_chunk(i, &mut x);
+            salsa20_8(&mut x);
+
+            let pos = if i % 2 == 0 {
+                (i / 2) * 64
+            } else {
+                (i / 2) * 64 + input_len / 2
+            };
+            store_u32x16(&x, &mut output[pos..pos + 64]);
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn scrypt_block_mix(input: &[u8], output: &mut [u8]) {
+        debug_assert_eq!(input.len() % 128, 0, "input must be a multiple of 128");
+        debug_assert_eq!(output.len(), input.len(), "output must be same length as input");
+
+        let x = load_u32x16(&input[input.len() - 64..]);
+        mix_chunks(x, input.len(), output, |i, state| {
+            let chunk = load_u32x16(&input[i * 64..i * 64 + 64]);
+            for (word, chunk_word) in state.iter_mut().zip(chunk.iter()) {
+                *word ^= *chunk_word;
+            }
+        });
+    }
+
+    #[inline(always)]
+    pub(super) fn scrypt_block_mix_xor(x_in: &[u8], y: &[u8], output: &mut [u8]) {
+        debug_assert_eq!(x_in.len() % 128, 0, "input must be a multiple of 128");
+        debug_assert_eq!(y.len(), x_in.len(), "xor input must be same length");
+        debug_assert_eq!(output.len(), x_in.len(), "output must be same length as input");
+
+        let mut x = load_u32x16(&x_in[x_in.len() - 64..]);
+        let y_last = load_u32x16(&y[y.len() - 64..]);
+        for (word, y_word) in x.iter_mut().zip(y_last.iter()) {
+            *word ^= *y_word;
+        }
+
+        mix_chunks(x, x_in.len(), output, |i, state| {
+            let x_chunk = load_u32x16(&x_in[i * 64..i * 64 + 64]);
+            let y_chunk = load_u32x16(&y[i * 64..i * 64 + 64]);
+            for ((word, x_word), y_word) in state.iter_mut().zip(x_chunk.iter()).zip(y_chunk.iter()) {
+                *word ^= *x_word ^ *y_word;
+            }
+        });
+    }
+}
+
+#[cfg(any(
+    test,
+    all(
+        not(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "sse2")),
+        not(target_arch = "aarch64")
+    )
+))]
+mod salsa_crate {
     use salsa20::{
         cipher::{typenum::U4, StreamCipherCore},
         SalsaCore,
@@ -131,37 +260,77 @@ pub(crate) fn scrypt_block_mix(input: &[u8], output: &mut [u8]) {
 
     type Salsa20_8 = SalsaCore<U4>;
 
-    debug_assert_eq!(input.len() % 128, 0, "input must be a multiple of 128");
-    debug_assert_eq!(output.len(), input.len(), "output must be same length as input");
+    pub(super) fn scrypt_block_mix(input: &[u8], output: &mut [u8]) {
+        debug_assert_eq!(input.len() % 128, 0, "input must be a multiple of 128");
+        debug_assert_eq!(output.len(), input.len(), "output must be same length as input");
 
-    let mut x = [0u8; 64];
-    x.copy_from_slice(&input[input.len() - 64..]);
+        let mut x = [0u8; 64];
+        x.copy_from_slice(&input[input.len() - 64..]);
 
-    let mut t = [0u8; 64];
+        let mut t = [0u8; 64];
 
-    for (i, chunk) in input.chunks(64).enumerate() {
-        xor(&x, chunk, &mut t);
+        for (i, chunk) in input.chunks(64).enumerate() {
+            xor(&x, chunk, &mut t);
 
-        let mut t2 = [0u32; 16];
-        for (c, b) in t.as_chunks::<4>().0.iter().zip(t2.iter_mut()) {
-            *b = u32::from_le_bytes(*c);
+            let mut t2 = [0u32; 16];
+            for (c, b) in t.as_chunks::<4>().0.iter().zip(t2.iter_mut()) {
+                *b = u32::from_le_bytes(*c);
+            }
+
+            Salsa20_8::from_raw_state(t2).write_keystream_block((&mut x).into());
+
+            let pos = if i % 2 == 0 {
+                (i / 2) * 64
+            } else {
+                (i / 2) * 64 + input.len() / 2
+            };
+
+            output[pos..pos + 64].copy_from_slice(&x);
         }
+    }
 
-        Salsa20_8::from_raw_state(t2).write_keystream_block((&mut x).into());
-
-        let pos = if i % 2 == 0 {
-            (i / 2) * 64
-        } else {
-            (i / 2) * 64 + input.len() / 2
-        };
-
-        output[pos..pos + 64].copy_from_slice(&x);
+    fn xor(x: &[u8], y: &[u8], output: &mut [u8]) {
+        for ((out, &x_i), &y_i) in output.iter_mut().zip(x.iter()).zip(y.iter()) {
+            *out = x_i ^ y_i;
+        }
     }
 }
 
-#[cfg(not(all(any(target_arch = "x86", target_arch = "x86_64"), target_feature = "sse2")))]
-fn xor(x: &[u8], y: &[u8], output: &mut [u8]) {
-    for ((out, &x_i), &y_i) in output.iter_mut().zip(x.iter()).zip(y.iter()) {
-        *out = x_i ^ y_i;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scalar_block_mix_matches_salsa_crate() {
+        let mut input: [u8; 128] = core::array::from_fn(|i| u8::try_from(i).unwrap());
+
+        for _round in 0..10 {
+            let mut expected = [0u8; 128];
+            let mut output = [0u8; 128];
+            salsa_crate::scrypt_block_mix(&input, &mut expected);
+            scalar::scrypt_block_mix(&input, &mut output);
+            assert_eq!(output, expected);
+
+            input
+                .iter_mut()
+                .zip(output.iter())
+                .for_each(|(a, b)| *a = a.wrapping_add(*b));
+        }
+    }
+
+    #[test]
+    fn block_mix_xor_matches_xor_then_mix() {
+        let x: [u8; 128] = core::array::from_fn(|i| u8::try_from(i).unwrap());
+        let y: [u8; 128] = core::array::from_fn(|i| u8::try_from(255 - i).unwrap());
+        let mut t = [0u8; 128];
+        for i in 0..128 {
+            t[i] = x[i] ^ y[i];
+        }
+
+        let mut expected = [0u8; 128];
+        let mut output = [0u8; 128];
+        scalar::scrypt_block_mix(&t, &mut expected);
+        scalar::scrypt_block_mix_xor(&x, &y, &mut output);
+        assert_eq!(output, expected);
     }
 }
