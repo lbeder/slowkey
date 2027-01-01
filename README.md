@@ -609,6 +609,14 @@ Options:
 
 ## Build
 
+Release builds use a tighter CPU baseline than the generic triples:
+
+- Mac OS ARM64: the Apple Silicon default, including NEON, SHA-2, and SHA-3
+- Mac OS x64 and Linux x64: `x86-64-v3` (AVX2 and related features)
+- Linux ARM64: ARMv8.2-A with the SHA-2 crypto extensions
+
+Linux x64 therefore needs a CPU with AVX2, such as Intel Haswell or AMD Excavator and later. Linux ARM64 needs an ARMv8.2-A CPU with SHA-2 support.
+
 ### Mac OS ARM64
 
 ```sh

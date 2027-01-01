@@ -34,6 +34,8 @@ If long-term/parallel key stretching is not a priority, Windows is acceptable an
 
 On Apple Silicon, use the native macOS ARM64 build. That build already enables the CPU features these KDFs benefit from, including NEON, SHA-2, and SHA-3.
 
+The Linux ARM64 build targets ARMv8.2-A with SHA-2, and the Linux x64 and Mac OS x64 builds target `x86-64-v3`. Those baselines are tighter than the generic `aarch64` and `x86_64` triples, which only enable NEON or SSE2.
+
 ### Recommendation
 
 Prefer native Linux on bare metal for best and most predictable performance on x86 systems.
