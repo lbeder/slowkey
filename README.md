@@ -1234,6 +1234,8 @@ Use the same `--samples` value when comparing runs:
 
 The compare command matches rows by benchmark `name` and prints median times with absolute and percent changes. Negative deltas mean the candidate run is faster. CSV columns remain `name`, `algorithm`, `implementation`, `params`, `samples`, `warmup`, `mean_ns`, `median_ns`, `min_ns`, `max_ns`, and `stddev_ns`. Times are stored as integer nanoseconds.
 
+GitHub CI runs the same release bench on Linux x64, Linux ARM64, macOS ARM64, macOS x64, and Windows x64, then uploads `slowkey-bench-<arch>` artifacts with the CSV results and host CPU/memory details.
+
 ## Stability Tests
 
 The stability test works by ensuring the iteration outputs match expected pre-computed results. Setting a higher task count may take longer to complete but also increases stress testing on the system's resources, specifically CPU and RAM, in order to uncover faulty hardware or overclock settings which may result in incorrect hashing results that otherwise wouldn't be detected and could lead to random results. In general if you are using an overclocked system or suspected defective hardware it is recommended to also use an external stress testing application to ensure system stability.
