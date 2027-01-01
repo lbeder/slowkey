@@ -122,4 +122,52 @@ mod tests {
 
         assert_eq!(cipher.decrypt_raw(&hex::decode(data).unwrap()), expected);
     }
+
+    #[test]
+    fn chacha20poly1305_json_round_trip() {
+        #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        struct Payload {
+            salt: String,
+            password: String,
+        }
+
+        let cipher = ChaCha20Poly1305::new(b"9d03f80d079908f21015baec59ae7943");
+        let payload = Payload {
+            salt: "saltsaltsaltsalt".to_string(),
+            password: "password".to_string(),
+        };
+        let encrypted = cipher.encrypt(Nonce::Random, &payload);
+        assert_eq!(cipher.decrypt::<Payload>(&encrypted), payload);
+    }
+
+    #[test]
+    fn chacha20poly1305_random_nonce_changes_ciphertext() {
+        let cipher = ChaCha20Poly1305::new(b"9d03f80d079908f21015baec59ae7943");
+        let first = cipher.encrypt_raw(Nonce::Random, b"test");
+        let second = cipher.encrypt_raw(Nonce::Random, b"test");
+        assert_ne!(first, second);
+        assert_eq!(cipher.decrypt_raw(&first), b"test");
+        assert_eq!(cipher.decrypt_raw(&second), b"test");
+    }
+
+    #[test]
+    #[should_panic(expected = "Key must be")]
+    fn chacha20poly1305_rejects_short_key() {
+        let _ = ChaCha20Poly1305::new(b"short");
+    }
+
+    #[test]
+    #[should_panic(expected = "Nonce must be")]
+    fn chacha20poly1305_rejects_short_nonce() {
+        let cipher = ChaCha20Poly1305::new(b"9d03f80d079908f21015baec59ae7943");
+        let _ = cipher.encrypt_raw(Nonce::Input(b"short"), b"test");
+    }
+
+    #[test]
+    #[should_panic(expected = "Decryption failed")]
+    fn chacha20poly1305_rejects_wrong_key() {
+        let encrypted = ChaCha20Poly1305::new(b"9d03f80d079908f21015baec59ae7943")
+            .encrypt_raw(Nonce::Input(b"25b7e633332a"), b"test");
+        let _ = ChaCha20Poly1305::new(b"c6f7ec9507f4b11837b4678908331bbc").decrypt_raw(&encrypted);
+    }
 }

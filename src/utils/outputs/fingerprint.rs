@@ -254,5 +254,9 @@ mod tests {
             fingerprint_libsodium.hash, fingerprint_rust_crypto.hash,
             "Fingerprint should be the same regardless of scrypt and argon2id implementation"
         );
+        assert_eq!(
+            hex::encode(&fingerprint_libsodium.hash[0..8]).to_uppercase(),
+            "438AD0BD7EF347F5"
+        );
     }
 }

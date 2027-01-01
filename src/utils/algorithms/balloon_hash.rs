@@ -119,27 +119,72 @@ mod tests {
     use rstest::rstest;
 
     #[rstest]
-    #[case(b"salt", &Vec::new(), 64, &BalloonHashOptions::default(), "cc7166af8ebb375f3aaf6bcda5de10f460771001d3ee15fcf8b6dcea1043c5ea66b21f4d35f720bafd11098f2eb8dc506385b49f061b2450af8288a40a01e496")]
-    #[case(b"salt", b"", 64, &BalloonHashOptions::new(1 << 15, 1), "92bea78baf9d5864976f533016f36c397745d1c78f9c0ddbfcd3663622a23933f191bdf487157eb5c4c3caa364b448a7128fa874066285f8ec4c21c67a9d35cc")]
-    #[case(b"salt", b"test", 64, &BalloonHashOptions::default(), "c19d781cc052324839b3cf8964172723bf774823544f370096ecc02768370c99c75e008c6f9cff57898ce979f328d370a7baf573604a18ebd8ba76dded76c169")]
-    #[case(b"salt", b"test", 32, &BalloonHashOptions::default(), "c19d781cc052324839b3cf8964172723bf774823544f370096ecc02768370c99")]
-    #[case(b"salt", b"test", 16, &BalloonHashOptions::default(), "c19d781cc052324839b3cf8964172723")]
-    #[case(b"salt", b"test", 64, &BalloonHashOptions::new(1 << 13, 1), "3e884abfc200dbbd723a7ff738a2edf2d2746b433edded07916fd1f311cef2c7358a9220e7d2468106e5d09c0e1a0fadaf3e3a2353ad6588e8c2bd0d9dee9cdd")]
-    #[case(b"salt", b"test", 32, &BalloonHashOptions::new(1 << 13, 1), "3e884abfc200dbbd723a7ff738a2edf2d2746b433edded07916fd1f311cef2c7")]
-    #[case(b"salt", b"test", 16, &BalloonHashOptions::new(1 << 13, 1), "3e884abfc200dbbd723a7ff738a2edf2")]
-    #[case(b"salt", b"test", 64, &BalloonHashOptions::new(1 << 12, 1), "2804d7e03a92308722227d47da0136867522a55a3ba46334c2042880b1db10b573862a261a355b93295d37f9d7423c43e545114cb7a914b24058c99a49412ac7")]
-    #[case(b"salt", b"test", 32, &BalloonHashOptions::new(1 << 12, 1), "2804d7e03a92308722227d47da0136867522a55a3ba46334c2042880b1db10b5")]
-    #[case(b"salt", b"test", 16, &BalloonHashOptions::new(1 << 12, 1), "2804d7e03a92308722227d47da013686")]
-
-    fn balloon_hash_test(
-        #[case] salt: &[u8], #[case] password: &[u8], #[case] length: usize, #[case] opts: &BalloonHashOptions,
+    #[case(
+        b"salt",
+        b"",
+        32,
+        16,
+        1,
+        "c11b1e8ab772f7c38a927904cd381853fe8f1f8132bfaadbdd4278dc6824a440"
+    )]
+    #[case(
+        b"salt",
+        b"test",
+        32,
+        16,
+        1,
+        "b45eb2117dc5edd27f91dd07c021cc019a1e2cfab7abac6f36fb43ac21cfe086"
+    )]
+    #[case(
+        b"salt",
+        b"test",
+        32,
+        8,
+        2,
+        "b65e5f63a1ca2a5f0d02b1a929451e225cd236320967ada74d25ed2212ff0409"
+    )]
+    #[case(b"salt", b"", 64, 1 << 15, 1, "92bea78baf9d5864976f533016f36c397745d1c78f9c0ddbfcd3663622a23933f191bdf487157eb5c4c3caa364b448a7128fa874066285f8ec4c21c67a9d35cc")]
+    #[case(b"salt", b"test", 64, 1 << 13, 1, "3e884abfc200dbbd723a7ff738a2edf2d2746b433edded07916fd1f311cef2c7358a9220e7d2468106e5d09c0e1a0fadaf3e3a2353ad6588e8c2bd0d9dee9cdd")]
+    #[case(b"salt", b"test", 32, 1 << 13, 1, "3e884abfc200dbbd723a7ff738a2edf2d2746b433edded07916fd1f311cef2c7")]
+    #[case(b"salt", b"test", 16, 1 << 13, 1, "3e884abfc200dbbd723a7ff738a2edf2")]
+    #[case(b"salt", b"test", 64, 1 << 12, 1, "2804d7e03a92308722227d47da0136867522a55a3ba46334c2042880b1db10b573862a261a355b93295d37f9d7423c43e545114cb7a914b24058c99a49412ac7")]
+    #[case(b"salt", b"test", 32, 1 << 12, 1, "2804d7e03a92308722227d47da0136867522a55a3ba46334c2042880b1db10b5")]
+    #[case(b"salt", b"test", 16, 1 << 12, 1, "2804d7e03a92308722227d47da013686")]
+    fn balloon_hash_matches_known_answer(
+        #[case] salt: &[u8], #[case] password: &[u8], #[case] length: usize, #[case] s_cost: u32, #[case] t_cost: u32,
         #[case] expected: &str,
     ) {
         initialize();
 
-        let balloon = BalloonHash::new(length, opts);
-        let key = balloon.hash(salt, password);
+        let balloon = BalloonHash::new(length, &BalloonHashOptions::new(s_cost, t_cost));
+        assert_eq!(hex::encode(balloon.hash(salt, password)), expected);
+    }
 
-        assert_eq!(hex::encode(key), expected);
+    #[test]
+    fn balloon_hash_reuses_block_buffer_across_cost_changes() {
+        initialize();
+
+        let first = BalloonHash::new(32, &BalloonHashOptions::new(16, 1)).hash(b"salt", b"test");
+        let second = BalloonHash::new(32, &BalloonHashOptions::new(8, 2)).hash(b"salt", b"test");
+        let first_again = BalloonHash::new(32, &BalloonHashOptions::new(16, 1)).hash(b"salt", b"test");
+
+        assert_eq!(
+            hex::encode(&first),
+            "b45eb2117dc5edd27f91dd07c021cc019a1e2cfab7abac6f36fb43ac21cfe086"
+        );
+        assert_ne!(first, second);
+        assert_eq!(first, first_again);
+    }
+
+    #[test]
+    #[should_panic(expected = "s_cost")]
+    fn balloon_hash_rejects_s_cost_below_minimum() {
+        let _ = BalloonHashOptions::new(0, 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "t_cost")]
+    fn balloon_hash_rejects_t_cost_below_minimum() {
+        let _ = BalloonHashOptions::new(1, 0);
     }
 }

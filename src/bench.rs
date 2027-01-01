@@ -1266,4 +1266,43 @@ SHA2-256,SHA2,,output_bits=256,20,3,28,28,26,30,1\n",
         assert!(text.contains("Use: slowkey derive --argon2-rc"));
         assert!(!text.contains("--scrypt-rc"));
     }
+
+    #[test]
+    fn parse_csv_rejects_empty_and_invalid_files() {
+        assert_eq!(parse_csv("").unwrap_err(), "CSV file is empty");
+        assert!(parse_csv("not,a,header\n")
+            .unwrap_err()
+            .contains("unexpected CSV header"));
+        assert_eq!(
+            parse_csv(
+                "name,algorithm,implementation,params,samples,warmup,mean_ns,median_ns,min_ns,max_ns,stddev_ns\n"
+            )
+            .unwrap_err(),
+            "CSV file contains no benchmark rows"
+        );
+        assert!(parse_csv(
+            "name,algorithm,implementation,params,samples,warmup,mean_ns,median_ns,min_ns,max_ns,stddev_ns\n\
+             a,b,c,d,1,0,1,1,1,1\n"
+        )
+        .unwrap_err()
+        .contains("expected 11 columns"));
+        assert!(parse_csv(
+            "name,algorithm,implementation,params,samples,warmup,mean_ns,median_ns,min_ns,max_ns,stddev_ns\n\
+             a,b,c,d,nope,0,1,1,1,1,0\n"
+        )
+        .unwrap_err()
+        .contains("invalid samples"));
+    }
+
+    #[test]
+    fn parse_csv_line_unescapes_quotes_and_rejects_unterminated_fields() {
+        assert_eq!(
+            parse_csv_line("\"a,b\",\"c\"\"d\"").unwrap(),
+            vec!["a,b".to_string(), "c\"d".to_string()]
+        );
+        assert_eq!(
+            parse_csv_line("\"unterminated").unwrap_err(),
+            "unterminated quoted field"
+        );
+    }
 }

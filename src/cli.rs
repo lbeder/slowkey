@@ -55,7 +55,7 @@ fn normalize_and_harden_key(key: Vec<u8>, key_description: Option<&str>, key_nam
     SlowKey::new(&ENCRYPTION_KEY_HARDENING_OPTIONS).derive_key(&SlowKey::DEFAULT_SALT, &normalized_key, &[], 0)
 }
 
-fn normalize_key_to_size(key: Vec<u8>, key_description: Option<&str>) -> Vec<u8> {
+pub(crate) fn normalize_key_to_size(key: Vec<u8>, key_description: Option<&str>) -> Vec<u8> {
     let key_len = key.len();
     let description = key_description.unwrap_or("Key");
 
@@ -121,52 +121,33 @@ pub fn get_salt_normalized(normalize: bool) -> String {
     }
 
     let salt_bytes = input_to_bytes(&input_salt);
-
     let salt_len = salt_bytes.len();
-    let salt = match salt_len {
-        0 => {
+    let salt = match salt_len.cmp(&SlowKey::SALT_SIZE) {
+        Ordering::Equal => input_salt,
+        Ordering::Less if salt_len == 0 => {
             warning!(
                 "Salt is empty; using default zero-filled salt of {} bytes",
                 SlowKey::SALT_SIZE
             );
-            format!("0x{}", hex::encode(SlowKey::DEFAULT_SALT))
+            format!("0x{}", hex::encode(normalize_salt_bytes(&salt_bytes)))
         },
-        _ => match salt_len.cmp(&SlowKey::SALT_SIZE) {
-            Ordering::Less => {
-                warning!(
-                    "Salt's length {} is shorter than {}; hashing with SHA512 and truncating to {} bytes",
-                    salt_len,
-                    SlowKey::SALT_SIZE,
-                    SlowKey::SALT_SIZE
-                );
-
-                let mut sha512 = Sha512::new();
-                sha512.update(&salt_bytes);
-                let mut salt_bytes = sha512.finalize().to_vec();
-
-                salt_bytes.truncate(SlowKey::SALT_SIZE);
-
-                // Return as hex since it was modified
-                format!("0x{}", hex::encode(salt_bytes))
-            },
-            Ordering::Greater => {
-                warning!(
-                    "Salt's length {} is longer than {}; hashing with SHA512 and truncating to {} bytes",
-                    salt_len,
-                    SlowKey::SALT_SIZE,
-                    SlowKey::SALT_SIZE
-                );
-
-                let mut sha512 = Sha512::new();
-                sha512.update(&salt_bytes);
-                let mut salt_bytes = sha512.finalize().to_vec();
-
-                salt_bytes.truncate(SlowKey::SALT_SIZE);
-
-                // Return as hex since it was modified
-                format!("0x{}", hex::encode(salt_bytes))
-            },
-            Ordering::Equal => input_salt,
+        Ordering::Less => {
+            warning!(
+                "Salt's length {} is shorter than {}; hashing with SHA512 and truncating to {} bytes",
+                salt_len,
+                SlowKey::SALT_SIZE,
+                SlowKey::SALT_SIZE
+            );
+            format!("0x{}", hex::encode(normalize_salt_bytes(&salt_bytes)))
+        },
+        Ordering::Greater => {
+            warning!(
+                "Salt's length {} is longer than {}; hashing with SHA512 and truncating to {} bytes",
+                salt_len,
+                SlowKey::SALT_SIZE,
+                SlowKey::SALT_SIZE
+            );
+            format!("0x{}", hex::encode(normalize_salt_bytes(&salt_bytes)))
         },
     };
 
@@ -380,6 +361,23 @@ pub fn input_to_bytes(input: &str) -> Vec<u8> {
     } else {
         input.as_bytes().to_vec()
     }
+}
+
+/// Normalize salt bytes to SlowKey's 16-byte working salt.
+pub(crate) fn normalize_salt_bytes(salt_bytes: &[u8]) -> Vec<u8> {
+    if salt_bytes.is_empty() {
+        return SlowKey::DEFAULT_SALT.to_vec();
+    }
+
+    if salt_bytes.len() == SlowKey::SALT_SIZE {
+        return salt_bytes.to_vec();
+    }
+
+    let mut sha512 = Sha512::new();
+    sha512.update(salt_bytes);
+    let mut normalized = sha512.finalize().to_vec();
+    normalized.truncate(SlowKey::SALT_SIZE);
+    normalized
 }
 
 fn show_hint(data: &str, description: &str) {
@@ -1574,4 +1572,69 @@ pub fn handle_daisy_derive(opts: DaisyDeriveOptions) {
             .to_string()
             .cyan()
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rstest::rstest;
+
+    #[rstest]
+    #[case("password", b"password")]
+    #[case("0x74657374", b"test")]
+    #[case("0x", b"")]
+    #[case("", b"")]
+    fn input_to_bytes_accepts_raw_and_hex(#[case] input: &str, #[case] expected: &[u8]) {
+        assert_eq!(input_to_bytes(input), expected);
+    }
+
+    #[test]
+    #[should_panic]
+    fn input_to_bytes_rejects_invalid_hex() {
+        let _ = input_to_bytes("0xzz");
+    }
+
+    #[test]
+    fn normalize_salt_bytes_uses_zero_salt_for_empty_input() {
+        assert_eq!(normalize_salt_bytes(b""), SlowKey::DEFAULT_SALT);
+    }
+
+    #[test]
+    fn normalize_salt_bytes_keeps_16_byte_input() {
+        assert_eq!(normalize_salt_bytes(b"saltsaltsaltsalt"), b"saltsaltsaltsalt");
+    }
+
+    #[test]
+    fn normalize_salt_bytes_hashes_short_input() {
+        assert_eq!(
+            hex::encode(normalize_salt_bytes(b"short")),
+            "dbbf54342f006849dae7ee9ff3b021e0"
+        );
+    }
+
+    #[test]
+    fn normalize_salt_bytes_hashes_oversized_input() {
+        assert_eq!(
+            hex::encode(normalize_salt_bytes(b"saltsaltsaltsaltX")),
+            "8261e0622771015c14eacfc712c75e73"
+        );
+    }
+
+    #[test]
+    fn normalize_key_keeps_32_byte_keys() {
+        let key = vec![7u8; 32];
+        assert_eq!(normalize_key_to_size(key.clone(), None), key);
+    }
+
+    #[rstest]
+    #[case(b"short")]
+    #[case(&[9u8; 40])]
+    fn normalize_key_hashes_wrong_length_keys(#[case] key: &[u8]) {
+        let normalized = normalize_key_to_size(key.to_vec(), None);
+        assert_eq!(normalized.len(), ChaCha20Poly1305::KEY_SIZE);
+
+        let mut sha512 = Sha512::new();
+        sha512.update(key);
+        assert_eq!(normalized, sha512.finalize()[..32]);
+    }
 }

@@ -849,3 +849,62 @@ fn main() {
         },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn cli_requires_a_subcommand() {
+        assert!(Cli::try_parse_from(["slowkey"]).is_err());
+    }
+
+    #[test]
+    fn derive_requires_iterations() {
+        assert!(Cli::try_parse_from(["slowkey", "derive"]).is_err());
+        assert!(Cli::try_parse_from(["slowkey", "derive", "--iterations", "1"]).is_ok());
+    }
+
+    #[test]
+    fn derive_accepts_backend_flags() {
+        let cli = Cli::try_parse_from([
+            "slowkey",
+            "derive",
+            "--iterations",
+            "2",
+            "--scrypt-rc",
+            "--argon2-rc",
+            "--length",
+            "16",
+        ])
+        .unwrap();
+
+        match cli.command {
+            Commands::Derive {
+                iterations,
+                length,
+                scrypt_rc,
+                argon2_rc,
+                ..
+            } => {
+                assert_eq!(iterations, 2);
+                assert_eq!(length, 16);
+                assert!(scrypt_rc);
+                assert!(argon2_rc);
+            },
+            _ => panic!("expected derive command"),
+        }
+    }
+
+    #[test]
+    fn bench_rejects_zero_samples() {
+        assert!(Cli::try_parse_from(["slowkey", "bench", "--samples", "0"]).is_err());
+        assert!(Cli::try_parse_from(["slowkey", "bench", "--samples", "1"]).is_ok());
+    }
+
+    #[test]
+    fn checkpoint_interval_requires_checkpoint_dir() {
+        assert!(Cli::try_parse_from(["slowkey", "derive", "--iterations", "1", "--checkpoint-interval", "2"]).is_err());
+    }
+}

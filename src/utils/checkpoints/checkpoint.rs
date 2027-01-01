@@ -367,3 +367,127 @@ impl Checkpoint {
         writer.flush().unwrap();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::utils::sodium_init::initialize;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    const KEY: &[u8] = b"0123456789abcdef0123456789abcdef";
+    const NEW_KEY: &[u8] = b"fedcba9876543210fedcba9876543210";
+    const SALT: &[u8] = b"saltsaltsaltsalt";
+
+    fn temp_dir() -> PathBuf {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "slowkey-checkpoint-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn cheap_options() -> SlowKeyOptions {
+        SlowKeyOptions::new(
+            2,
+            32,
+            &ScryptOptions::new(8, 8, 1),
+            &Argon2idOptions::new(32, 2),
+            &BalloonHashOptions::new(16, 1),
+        )
+    }
+
+    #[test]
+    fn checkpoint_hash_changes_with_iteration_and_previous_data() {
+        let data = b"iteration-data";
+        let first = Checkpoint::hash(0, data, None);
+        let second = Checkpoint::hash(1, data, None);
+        let with_prev = Checkpoint::hash(1, data, Some(b"previous"));
+        assert_ne!(first, second);
+        assert_ne!(second, with_prev);
+    }
+
+    #[test]
+    fn checkpoint_round_trip_and_verify() {
+        initialize();
+
+        let dir = temp_dir();
+        let options = cheap_options();
+        let mut checkpoint = Checkpoint::new(&CheckpointOptions {
+            iterations: 2,
+            dir: dir.clone(),
+            key: KEY.to_vec(),
+            max_checkpoints_to_keep: 2,
+            slowkey: options.clone(),
+        });
+
+        let kdf = SlowKey::new(&options);
+        let mut states = Vec::new();
+        kdf.derive_key_with_callback(SALT, b"password", &[], 0, false, |iteration, data| {
+            let prev = states.last().map(Vec::as_slice);
+            checkpoint.create(iteration, data, prev);
+            states.push(data.clone());
+        });
+
+        let path = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .max()
+            .unwrap();
+        let opened = Checkpoint::open(&OpenCheckpointOptions {
+            path,
+            key: KEY.to_vec(),
+        });
+        assert!(opened.verify(SALT, b"password"));
+        assert!(!opened.verify(SALT, b"wrong"));
+        assert_eq!(opened.data.data, states[1]);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn checkpoint_keeps_only_the_newest_files() {
+        let dir = temp_dir();
+        let mut checkpoint = Checkpoint::new(&CheckpointOptions {
+            iterations: 3,
+            dir: dir.clone(),
+            key: KEY.to_vec(),
+            max_checkpoints_to_keep: 1,
+            slowkey: cheap_options(),
+        });
+
+        checkpoint.create(0, b"one", None);
+        checkpoint.create(1, b"two", Some(b"one"));
+        checkpoint.create(2, b"three", Some(b"two"));
+
+        let files: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
+        assert_eq!(files.len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn checkpoint_reencrypt_round_trip() {
+        let dir = temp_dir();
+        let mut checkpoint = Checkpoint::new(&CheckpointOptions {
+            iterations: 1,
+            dir: dir.clone(),
+            key: KEY.to_vec(),
+            max_checkpoints_to_keep: 1,
+            slowkey: cheap_options(),
+        });
+        checkpoint.create(0, b"checkpoint-data", None);
+
+        let input = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+        let output = dir.join("reencrypted");
+        Checkpoint::reencrypt(&input, KEY.to_vec(), &output, NEW_KEY.to_vec());
+
+        let opened = Checkpoint::open(&OpenCheckpointOptions {
+            path: output,
+            key: NEW_KEY.to_vec(),
+        });
+        assert_eq!(opened.data.data, b"checkpoint-data");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

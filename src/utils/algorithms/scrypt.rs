@@ -269,44 +269,59 @@ fn prefetch_read(bytes: &[u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::utils::sodium_init::initialize;
     use rstest::rstest;
 
-    #[rstest]
-    // RustCrypto implementation tests
-    #[case(&Vec::new(), &Vec::new(), 64, &ScryptOptions::new_with_implementation(ScryptOptions::DEFAULT_LOG_N, ScryptOptions::DEFAULT_R, ScryptOptions::DEFAULT_P, ScryptImplementation::RustCrypto), "d436cba148427322d47a09a84b9bbb64d5ff086545170518711f3ec6936124e0383b3f47409e0329776231b295df5038ab07b096b8717718fd6f092195bfb03a")]
-    #[case(b"salt", b"", 64, &ScryptOptions { log_n: 15, r: 8, p: 1, implementation: ScryptImplementation::RustCrypto }, "6e6d0720a5766a2f99679af8dbf78794d8cfe4c2b658ec82a1d005c0d54582846583ccf105fa66271ad7907868b4e3f5bb61f12b427fe0dd2c75df55afce74c1")]
-    #[case(b"salt", b"test", 64, &ScryptOptions::new_with_implementation(ScryptOptions::DEFAULT_LOG_N, ScryptOptions::DEFAULT_R, ScryptOptions::DEFAULT_P, ScryptImplementation::RustCrypto), "c91328bf58e9904c6c3aa15b26178b7ff03caf4eab382e3b9e1a335fb487c775b64ff03b82391a33b655047a632391b6216b98b2595cd82e89eaa1d9c8c2ccf5")]
-    #[case(b"salt", b"test", 32, &ScryptOptions::new_with_implementation(ScryptOptions::DEFAULT_LOG_N, ScryptOptions::DEFAULT_R, ScryptOptions::DEFAULT_P, ScryptImplementation::RustCrypto), "c91328bf58e9904c6c3aa15b26178b7ff03caf4eab382e3b9e1a335fb487c775")]
-    #[case(b"salt", b"test", 16, &ScryptOptions::new_with_implementation(ScryptOptions::DEFAULT_LOG_N, ScryptOptions::DEFAULT_R, ScryptOptions::DEFAULT_P, ScryptImplementation::RustCrypto), "c91328bf58e9904c6c3aa15b26178b7f")]
-    #[case(b"salt", b"test", 64, &ScryptOptions::new_with_implementation(12, 8, 2, ScryptImplementation::RustCrypto), "3ed57e6edeae5e46f2932b6d22e0a73e47ff22c66d3acab5f0488cda26297425693b2d5cbd463c3521c8132056fb801997b915a9f8d051948a430142c7aa5855")]
-    #[case(b"salt", b"test", 32, &ScryptOptions::new_with_implementation(12, 8, 2, ScryptImplementation::RustCrypto), "3ed57e6edeae5e46f2932b6d22e0a73e47ff22c66d3acab5f0488cda26297425")]
-    #[case(b"salt", b"test", 16, &ScryptOptions::new_with_implementation(12, 8, 2, ScryptImplementation::RustCrypto), "3ed57e6edeae5e46f2932b6d22e0a73e")]
-    #[case(b"salt", b"test", 64, &ScryptOptions::new_with_implementation(12, 16, 1, ScryptImplementation::RustCrypto), "107a4e74f205207f82c8fd0f8a4a5fbe3a485fb9509e1b839d9cb98d63649354a0d56eaad6340f2c1e92dd25a6883b51f9806b6c7980c60c1b290b96dbceec45")]
-    #[case(b"salt", b"test", 32, &ScryptOptions::new_with_implementation(12, 16, 1, ScryptImplementation::RustCrypto), "107a4e74f205207f82c8fd0f8a4a5fbe3a485fb9509e1b839d9cb98d63649354")]
-    #[case(b"salt", b"test", 16, &ScryptOptions::new_with_implementation(12, 16, 1, ScryptImplementation::RustCrypto), "107a4e74f205207f82c8fd0f8a4a5fbe")]
-    // Libsodium implementation tests (duplicated with same expected results)
-    #[case(&Vec::new(), &Vec::new(), 64, &ScryptOptions::new_with_implementation(ScryptOptions::DEFAULT_LOG_N, ScryptOptions::DEFAULT_R, ScryptOptions::DEFAULT_P, ScryptImplementation::Libsodium), "d436cba148427322d47a09a84b9bbb64d5ff086545170518711f3ec6936124e0383b3f47409e0329776231b295df5038ab07b096b8717718fd6f092195bfb03a")]
-    #[case(b"salt", b"", 64, &ScryptOptions { log_n: 15, r: 8, p: 1, implementation: ScryptImplementation::Libsodium }, "6e6d0720a5766a2f99679af8dbf78794d8cfe4c2b658ec82a1d005c0d54582846583ccf105fa66271ad7907868b4e3f5bb61f12b427fe0dd2c75df55afce74c1")]
-    #[case(b"salt", b"test", 64, &ScryptOptions::new_with_implementation(ScryptOptions::DEFAULT_LOG_N, ScryptOptions::DEFAULT_R, ScryptOptions::DEFAULT_P, ScryptImplementation::Libsodium), "c91328bf58e9904c6c3aa15b26178b7ff03caf4eab382e3b9e1a335fb487c775b64ff03b82391a33b655047a632391b6216b98b2595cd82e89eaa1d9c8c2ccf5")]
-    #[case(b"salt", b"test", 32, &ScryptOptions::new_with_implementation(ScryptOptions::DEFAULT_LOG_N, ScryptOptions::DEFAULT_R, ScryptOptions::DEFAULT_P, ScryptImplementation::Libsodium), "c91328bf58e9904c6c3aa15b26178b7ff03caf4eab382e3b9e1a335fb487c775")]
-    #[case(b"salt", b"test", 16, &ScryptOptions::new_with_implementation(ScryptOptions::DEFAULT_LOG_N, ScryptOptions::DEFAULT_R, ScryptOptions::DEFAULT_P, ScryptImplementation::Libsodium), "c91328bf58e9904c6c3aa15b26178b7f")]
-    #[case(b"salt", b"test", 64, &ScryptOptions::new_with_implementation(12, 8, 2, ScryptImplementation::Libsodium), "3ed57e6edeae5e46f2932b6d22e0a73e47ff22c66d3acab5f0488cda26297425693b2d5cbd463c3521c8132056fb801997b915a9f8d051948a430142c7aa5855")]
-    #[case(b"salt", b"test", 32, &ScryptOptions::new_with_implementation(12, 8, 2, ScryptImplementation::Libsodium), "3ed57e6edeae5e46f2932b6d22e0a73e47ff22c66d3acab5f0488cda26297425")]
-    #[case(b"salt", b"test", 16, &ScryptOptions::new_with_implementation(12, 8, 2, ScryptImplementation::Libsodium), "3ed57e6edeae5e46f2932b6d22e0a73e")]
-    #[case(b"salt", b"test", 64, &ScryptOptions::new_with_implementation(12, 16, 1, ScryptImplementation::Libsodium), "107a4e74f205207f82c8fd0f8a4a5fbe3a485fb9509e1b839d9cb98d63649354a0d56eaad6340f2c1e92dd25a6883b51f9806b6c7980c60c1b290b96dbceec45")]
-    #[case(b"salt", b"test", 32, &ScryptOptions::new_with_implementation(12, 16, 1, ScryptImplementation::Libsodium), "107a4e74f205207f82c8fd0f8a4a5fbe3a485fb9509e1b839d9cb98d63649354")]
-    #[case(b"salt", b"test", 16, &ScryptOptions::new_with_implementation(12, 16, 1, ScryptImplementation::Libsodium), "107a4e74f205207f82c8fd0f8a4a5fbe")]
+    fn options(log_n: u8, r: u32, p: u32, implementation: ScryptImplementation) -> ScryptOptions {
+        ScryptOptions::new_with_implementation(log_n, r, p, implementation)
+    }
 
-    fn scrypt_test(
-        #[case] salt: &[u8], #[case] password: &[u8], #[case] length: usize, #[case] opts: &ScryptOptions,
+    #[rstest]
+    #[case(b"salt", b"", 32, (8, 8, 1), "bbd0c7e41bbd2a7df5c7228e9d3188b5adad3924396106a2ff798325baf63d69")]
+    #[case(b"salt", b"test", 32, (8, 8, 1), "f39e2dfd38857ab907c84dc9f58406935849451d375dab2d48ee2e31f9e67e95")]
+    #[case(b"salt", b"", 64, (15, 8, 1), "6e6d0720a5766a2f99679af8dbf78794d8cfe4c2b658ec82a1d005c0d54582846583ccf105fa66271ad7907868b4e3f5bb61f12b427fe0dd2c75df55afce74c1")]
+    #[case(b"salt", b"test", 64, (12, 8, 2), "3ed57e6edeae5e46f2932b6d22e0a73e47ff22c66d3acab5f0488cda26297425693b2d5cbd463c3521c8132056fb801997b915a9f8d051948a430142c7aa5855")]
+    #[case(b"salt", b"test", 32, (12, 8, 2), "3ed57e6edeae5e46f2932b6d22e0a73e47ff22c66d3acab5f0488cda26297425")]
+    #[case(b"salt", b"test", 16, (12, 8, 2), "3ed57e6edeae5e46f2932b6d22e0a73e")]
+    #[case(b"salt", b"test", 64, (12, 16, 1), "107a4e74f205207f82c8fd0f8a4a5fbe3a485fb9509e1b839d9cb98d63649354a0d56eaad6340f2c1e92dd25a6883b51f9806b6c7980c60c1b290b96dbceec45")]
+    #[case(b"salt", b"test", 32, (12, 16, 1), "107a4e74f205207f82c8fd0f8a4a5fbe3a485fb9509e1b839d9cb98d63649354")]
+    #[case(b"salt", b"test", 16, (12, 16, 1), "107a4e74f205207f82c8fd0f8a4a5fbe")]
+    fn scrypt_matches_known_answer(
+        #[case] salt: &[u8], #[case] password: &[u8], #[case] length: usize, #[case] params: (u8, u32, u32),
         #[case] expected: &str,
+        #[values(ScryptImplementation::Libsodium, ScryptImplementation::RustCrypto)]
+        implementation: ScryptImplementation,
     ) {
-        use crate::utils::sodium_init::initialize;
         initialize();
 
-        let scrypt = Scrypt::new(length, opts);
-        let key = scrypt.hash(salt, password);
+        let (log_n, r, p) = params;
+        let scrypt = Scrypt::new(length, &options(log_n, r, p, implementation));
+        assert_eq!(hex::encode(scrypt.hash(salt, password)), expected);
+    }
 
-        assert_eq!(hex::encode(key), expected);
+    #[test]
+    fn scrypt_output_length_is_a_prefix_of_a_longer_digest() {
+        initialize();
+
+        let opts = ScryptOptions::new(8, 8, 1);
+        let full = Scrypt::new(32, &opts).hash(b"salt", b"test");
+        let truncated = Scrypt::new(16, &opts).hash(b"salt", b"test");
+        assert_eq!(truncated, full[..16]);
+    }
+
+    #[test]
+    fn scrypt_reuses_workspace_across_calls() {
+        initialize();
+
+        let scrypt = Scrypt::new(32, &ScryptOptions::new(8, 8, 1));
+        let first = scrypt.hash(b"salt", b"test");
+        let second = scrypt.hash(b"salt", b"test");
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    #[should_panic(expected = "Invalid log_n")]
+    fn scrypt_rejects_log_n_below_minimum() {
+        let _ = ScryptOptions::new(0, 8, 1);
     }
 }

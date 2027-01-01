@@ -398,6 +398,8 @@ mod tests {
     fn parse_cpu_list_expands_ranges_and_singletons() {
         assert_eq!(parse_cpu_list("0-3,8,10-11"), vec![0, 1, 2, 3, 8, 10, 11]);
         assert_eq!(parse_cpu_list(""), Vec::<u32>::new());
+        assert_eq!(parse_cpu_list("3,1,1,2"), vec![1, 2, 3]);
+        assert_eq!(parse_cpu_list("x,4-2,5"), vec![5]);
     }
 
     #[test]
