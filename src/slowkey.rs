@@ -1,9 +1,12 @@
 use crate::{
     log,
-    utils::algorithms::{
-        argon2id::{Argon2id, Argon2idOptions},
-        balloon_hash::{BalloonHash, BalloonHashOptions},
-        scrypt::{Scrypt, ScryptOptions},
+    utils::{
+        algorithms::{
+            argon2id::{Argon2id, Argon2idOptions},
+            balloon_hash::{BalloonHash, BalloonHashOptions},
+            scrypt::{Scrypt, ScryptOptions},
+        },
+        cpu::prefer_performance_cores,
     },
 };
 use crossterm::style::Stylize;
@@ -156,12 +159,30 @@ impl SlowKey<'_> {
 
                 // Run all KDF algorithms in parallel with an additional sanity check
                 rayon::scope(|s| {
-                    s.spawn(|_| scrypt_output = self.scrypt(salt, password, iteration, &res));
-                    s.spawn(|_| argon2_output = self.argon2id(salt, password, iteration, &res));
-                    s.spawn(|_| balloon_hash_output = self.balloon_hash(salt, password, iteration, &res));
-                    s.spawn(|_| scrypt_output2 = self.scrypt(salt, password, iteration, &res));
-                    s.spawn(|_| argon2_output2 = self.argon2id(salt, password, iteration, &res));
-                    s.spawn(|_| balloon_hash_output2 = self.balloon_hash(salt, password, iteration, &res));
+                    s.spawn(|_| {
+                        prefer_performance_cores();
+                        scrypt_output = self.scrypt(salt, password, iteration, &res);
+                    });
+                    s.spawn(|_| {
+                        prefer_performance_cores();
+                        argon2_output = self.argon2id(salt, password, iteration, &res);
+                    });
+                    s.spawn(|_| {
+                        prefer_performance_cores();
+                        balloon_hash_output = self.balloon_hash(salt, password, iteration, &res);
+                    });
+                    s.spawn(|_| {
+                        prefer_performance_cores();
+                        scrypt_output2 = self.scrypt(salt, password, iteration, &res);
+                    });
+                    s.spawn(|_| {
+                        prefer_performance_cores();
+                        argon2_output2 = self.argon2id(salt, password, iteration, &res);
+                    });
+                    s.spawn(|_| {
+                        prefer_performance_cores();
+                        balloon_hash_output2 = self.balloon_hash(salt, password, iteration, &res);
+                    });
                 });
 
                 if scrypt_output != scrypt_output2 {
@@ -178,9 +199,18 @@ impl SlowKey<'_> {
             } else {
                 // Run all KDF algorithms in parallel
                 rayon::scope(|s| {
-                    s.spawn(|_| scrypt_output = self.scrypt(salt, password, iteration, &res));
-                    s.spawn(|_| argon2_output = self.argon2id(salt, password, iteration, &res));
-                    s.spawn(|_| balloon_hash_output = self.balloon_hash(salt, password, iteration, &res));
+                    s.spawn(|_| {
+                        prefer_performance_cores();
+                        scrypt_output = self.scrypt(salt, password, iteration, &res);
+                    });
+                    s.spawn(|_| {
+                        prefer_performance_cores();
+                        argon2_output = self.argon2id(salt, password, iteration, &res);
+                    });
+                    s.spawn(|_| {
+                        prefer_performance_cores();
+                        balloon_hash_output = self.balloon_hash(salt, password, iteration, &res);
+                    });
                 });
             }
 

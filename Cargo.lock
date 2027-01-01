@@ -1481,6 +1481,7 @@ dependencies = [
  "hex",
  "humantime",
  "indicatif",
+ "libc",
  "libsodium-sys-stable",
  "mimalloc",
  "pbkdf2",
