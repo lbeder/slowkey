@@ -963,8 +963,6 @@ slowkey bench compare baseline.csv optimized.csv
 
 `compare` matches rows by `name` and prints median times with absolute and percent changes. A negative delta means the candidate is faster. CSV columns are `name`, `algorithm`, `implementation`, `params`, `samples`, `warmup`, `mean_ns`, `median_ns`, `min_ns`, `max_ns`, and `stddev_ns`. Times are integer nanoseconds. Use the same `--samples` value for both files.
 
-GitHub CI runs the same release bench on Linux x64, Linux ARM64, macOS ARM64, macOS x64, and Windows x64, then uploads `slowkey-bench-<arch>` artifacts with the CSV results and host CPU and memory details.
-
 ## Stability Tests
 
 `stability-test` repeats default-parameter derivations and checks each iteration against precomputed results. More tasks increase CPU and memory load, which makes hardware faults more likely to show up and also more likely to get the process killed. Pick a task count that fits the machine's cores and RAM.
