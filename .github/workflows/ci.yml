@@ -15,23 +15,17 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  test:
-    name: Test
+  audit:
+    name: Audit
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libsodium-dev
-
       - name: Install Rust
         uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
           toolchain: stable
-          components: clippy
 
       - name: Setup cargo-audit
         run: cargo install --force cargo-audit
@@ -42,19 +36,15 @@ jobs:
       - name: Audit
         run: cargo audit
 
-      - name: Clippy
-        run: cargo clippy --all-targets --all-features -- -D warnings
-
-      - name: Test
-        run: cargo test --release -- --test-threads=1
-
-  test-arch:
+  test:
     name: Test (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
+          - name: linux-x64
+            os: ubuntu-latest
           - name: linux-arm64
             os: ubuntu-26.04-arm
           - name: macos-arm64
