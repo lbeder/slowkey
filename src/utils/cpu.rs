@@ -179,7 +179,7 @@ mod macos {
         }
     }
 
-    fn sysctl_u32(name: &str) -> Option<u32> {
+    pub(super) fn sysctl_u32(name: &str) -> Option<u32> {
         let c_name = CString::new(name).ok()?;
         let mut value = 0u32;
         let mut size = std::mem::size_of_val(&value);
@@ -423,8 +423,28 @@ mod tests {
     #[test]
     fn apple_silicon_detects_performance_and_efficiency_cores() {
         let detected = topology();
-        assert!(detected.hybrid, "expected a hybrid Apple Silicon CPU");
-        assert!(!detected.performance_cpus.is_empty());
+        let levels = macos::sysctl_u32("hw.nperflevels").unwrap_or(1);
+        let performance = macos::sysctl_u32("hw.perflevel0.logicalcpu").unwrap_or(0);
+        let efficiency = if levels >= 2 {
+            (1..levels)
+                .map(|level| macos::sysctl_u32(&format!("hw.perflevel{level}.logicalcpu")).unwrap_or(0))
+                .sum::<u32>()
+        } else {
+            0
+        };
+
+        // Physical Apple Silicon exposes P and E cores. GitHub's macos-latest
+        // VM reports Apple M1 (Virtual) with homogeneous vCPUs, so hybrid
+        // detection must follow the topology the guest actually sees.
+        if performance > 0 && efficiency > 0 {
+            assert!(detected.hybrid, "expected a hybrid Apple Silicon CPU");
+            assert!(!detected.performance_cpus.is_empty());
+        } else {
+            assert!(
+                !detected.hybrid,
+                "homogeneous or virtualized Apple Silicon should not be treated as hybrid"
+            );
+        }
     }
 
     #[cfg(target_os = "macos")]
