@@ -23,6 +23,15 @@ rustflags = ["-C", "target-feature=+crc,+lse,+aes,+sha2"]
 [target.aarch64-unknown-linux-musl]
 rustflags = ["-C", "target-feature=+crc,+lse,+aes,+sha2"]
 
+# Prebuilt libsodium MSVC archives ship without PDBs and use the static CRT.
+# The linker warns LNK4099 and LNK4098; rustc surfaces those as linker_messages,
+# which GitHub CI denies. Ignore the known third-party warnings on this target.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "link-arg=/IGNORE:4099", "-C", "link-arg=/IGNORE:4098"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "link-arg=/IGNORE:4099", "-C", "link-arg=/IGNORE:4098"]
+
 [env]
 CFLAGS_x86_64_unknown_linux_gnu = "-march=x86-64-v3"
 CFLAGS_x86_64_unknown_linux_musl = "-march=x86-64-v3"
