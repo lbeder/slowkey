@@ -1,4 +1,7 @@
-use argon2::{Argon2, Block, Params, ParamsBuilder, Version};
+use argon2_rust::{
+    params::{Memory, TagLen},
+    Algorithm, Argon2, Hasher, Params, Version,
+};
 use libsodium_sys::{crypto_pwhash_ALG_ARGON2ID13, crypto_pwhash_argon2id};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -109,11 +112,11 @@ impl Default for Argon2idOptions {
 pub struct Argon2id {
     length: usize,
     opts: Argon2idOptions,
-    rust_crypto: Option<(Params, Argon2<'static>)>,
+    rust_crypto: Option<Argon2>,
 }
 
 thread_local! {
-    static ARGON2_BLOCKS: RefCell<Vec<Block>> = const { RefCell::new(Vec::new()) };
+    static ARGON2_HASHER: RefCell<Option<Hasher>> = const { RefCell::new(None) };
 }
 
 impl Argon2id {
@@ -122,17 +125,14 @@ impl Argon2id {
 
     pub fn new(length: usize, opts: &Argon2idOptions) -> Self {
         let rust_crypto = if opts.implementation == Argon2idImplementation::RustCrypto {
-            let params = ParamsBuilder::new()
-                .m_cost(opts.m_cost)
-                .t_cost(opts.t_cost)
-                .p_cost(opts.p_cost)
-                .output_len(length)
+            let params = Params::builder()
+                .memory(Memory::kib(u64::from(opts.m_cost)))
+                .passes(opts.t_cost)
+                .lanes(opts.p_cost)
+                .tag_len(TagLen::bytes(length as u64))
                 .build()
                 .expect("Invalid argon2 parameters");
-            Some((
-                params.clone(),
-                Argon2::new(argon2::Algorithm::Argon2id, Version::V0x13, params),
-            ))
+            Some(Argon2::new(Algorithm::Argon2id, Version::V0x13, params))
         } else {
             None
         };
@@ -176,18 +176,19 @@ impl Argon2id {
 
     fn hash_rust_crypto(&self, salt: &[u8], password: &[u8]) -> Vec<u8> {
         let mut dk = vec![0; self.length];
-        let (params, argon2) = self.rust_crypto.as_ref().expect("rust-crypto Argon2id state");
-        let block_count = params.block_count();
+        let argon2 = self.rust_crypto.as_ref().expect("rust-crypto Argon2id state");
 
-        ARGON2_BLOCKS.with(|blocks| {
-            let mut blocks = blocks.borrow_mut();
-            if blocks.len() != block_count {
-                blocks.clear();
-                blocks.resize(block_count, Block::new());
+        ARGON2_HASHER.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            match slot.as_mut() {
+                Some(hasher) if hasher.params() == argon2.params() => {},
+                Some(hasher) => hasher.set_argon2(*argon2),
+                None => *slot = Some(argon2.hasher()),
             }
 
-            argon2
-                .hash_password_into_with_memory(password, salt, &mut dk, blocks.as_mut_slice())
+            slot.as_mut()
+                .expect("argon2 hasher")
+                .hash_into(password, salt, &mut dk)
                 .expect("argon2 derivation failed");
         });
 
