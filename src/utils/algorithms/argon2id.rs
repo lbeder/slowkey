@@ -1,6 +1,10 @@
-use argon2::{Argon2, ParamsBuilder, Version};
+use argon2_rust::{
+    params::{Memory, TagLen},
+    Algorithm, Argon2, Hasher, Params, Version,
+};
 use libsodium_sys::{crypto_pwhash_ALG_ARGON2ID13, crypto_pwhash_argon2id};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 
 #[derive(PartialEq, Debug, Clone, Copy, Serialize, Deserialize)]
 pub enum Argon2idImplementation {
@@ -108,6 +112,11 @@ impl Default for Argon2idOptions {
 pub struct Argon2id {
     length: usize,
     opts: Argon2idOptions,
+    rust_crypto: Option<Argon2>,
+}
+
+thread_local! {
+    static ARGON2_HASHER: RefCell<Option<Hasher>> = const { RefCell::new(None) };
 }
 
 impl Argon2id {
@@ -115,7 +124,24 @@ impl Argon2id {
     const BYTES_IN_KIB: usize = 1 << 10;
 
     pub fn new(length: usize, opts: &Argon2idOptions) -> Self {
-        Self { length, opts: *opts }
+        let rust_crypto = if opts.implementation == Argon2idImplementation::RustCrypto {
+            let params = Params::builder()
+                .memory(Memory::kib(u64::from(opts.m_cost)))
+                .passes(opts.t_cost)
+                .lanes(opts.p_cost)
+                .tag_len(TagLen::bytes(length as u64))
+                .build()
+                .expect("Invalid argon2 parameters");
+            Some(Argon2::new(Algorithm::Argon2id, Version::V0x13, params))
+        } else {
+            None
+        };
+
+        Self {
+            length,
+            opts: *opts,
+            rust_crypto,
+        }
     }
 
     pub fn hash(&self, salt: &[u8], password: &[u8]) -> Vec<u8> {
@@ -150,19 +176,21 @@ impl Argon2id {
 
     fn hash_rust_crypto(&self, salt: &[u8], password: &[u8]) -> Vec<u8> {
         let mut dk = vec![0; self.length];
+        let argon2 = self.rust_crypto.as_ref().expect("rust-crypto Argon2id state");
 
-        let params = ParamsBuilder::new()
-            .m_cost(self.opts.m_cost)
-            .t_cost(self.opts.t_cost)
-            .p_cost(self.opts.p_cost)
-            .output_len(self.length)
-            .build()
-            .expect("Invalid argon2 parameters");
+        ARGON2_HASHER.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            match slot.as_mut() {
+                Some(hasher) if hasher.params() == argon2.params() => {},
+                Some(hasher) => hasher.set_argon2(*argon2),
+                None => *slot = Some(argon2.hasher()),
+            }
 
-        let argon2 = Argon2::new(argon2::Algorithm::Argon2id, Version::V0x13, params);
-        argon2
-            .hash_password_into(password, salt, &mut dk)
-            .expect("argon2 derivation failed");
+            slot.as_mut()
+                .expect("argon2 hasher")
+                .hash_into(password, salt, &mut dk)
+                .expect("argon2 derivation failed");
+        });
 
         dk.to_vec()
     }
@@ -174,39 +202,85 @@ mod tests {
     use crate::utils::sodium_init::initialize;
     use rstest::rstest;
 
-    #[rstest]
-    // RustCrypto implementation tests
-    #[case(b"saltsaltsaltsalt", b"", 64, &Argon2idOptions::new_with_implementation(Argon2idOptions::DEFAULT_M_COST, Argon2idOptions::DEFAULT_T_COST, Argon2idImplementation::RustCrypto), "a43c6186cdd281634715d061841de2781c2c12fa968bd94de8c2cc0e1aeb6b31472681caeca9ea5a4c355350949258bb3877918efcbf9de9be10c8169a364793")]
-    #[case(b"saltsaltsaltsalt", b"test", 64, &Argon2idOptions::new_with_implementation(Argon2idOptions::DEFAULT_M_COST, Argon2idOptions::DEFAULT_T_COST, Argon2idImplementation::RustCrypto), "b545c20926e06955c505deb14c01ca8126fb9e167470393797bc3627e46a232f9e16186a26e197eb58f6c4ec2e3897f366b32846040eb5715be6427a8f04233c")]
-    #[case(b"saltsaltsaltsalt", b"test", 32, &Argon2idOptions::new_with_implementation(Argon2idOptions::DEFAULT_M_COST, Argon2idOptions::DEFAULT_T_COST, Argon2idImplementation::RustCrypto), "a9db18ddae667012b832af543436a77de985cd51de591e2b3916a73198ce5940")]
-    #[case(b"saltsaltsaltsalt", b"test", 16, &Argon2idOptions::new_with_implementation(Argon2idOptions::DEFAULT_M_COST, Argon2idOptions::DEFAULT_T_COST, Argon2idImplementation::RustCrypto), "2b5ccde09d4c345912874cb0a4b15b54")]
-    #[case(b"saltsaltsaltsalt", b"test", 64, &Argon2idOptions::new_with_implementation(Argon2idOptions::DEFAULT_M_COST / 2, Argon2idOptions::DEFAULT_T_COST, Argon2idImplementation::RustCrypto), "3aab062d5ba93d7da6573746f19d85c6abaa735aeac5c13c12358f1a9d16d9e87e984e245b41613079e76096062aefbccc5bc36fe6d9626b08ccbe545c7fa357")]
-    #[case(b"saltsaltsaltsalt", b"test", 32, &Argon2idOptions::new_with_implementation(Argon2idOptions::DEFAULT_M_COST / 2, Argon2idOptions::DEFAULT_T_COST, Argon2idImplementation::RustCrypto), "9224d42695a83bb30ef48faf18751c5e53f5f97a084d0fe7409b19a954ccedbe")]
-    #[case(b"saltsaltsaltsalt", b"test", 16, &Argon2idOptions::new_with_implementation(Argon2idOptions::DEFAULT_M_COST / 2, Argon2idOptions::DEFAULT_T_COST, Argon2idImplementation::RustCrypto), "844320f4c7cfce471b902a3d4848b79c")]
-    #[case(b"saltsaltsaltsalt", b"test", 64, &Argon2idOptions::new_with_implementation(Argon2idOptions::DEFAULT_M_COST / 2, Argon2idOptions::DEFAULT_T_COST * 2, Argon2idImplementation::RustCrypto), "57033d89807061a02b859b28fa7428ef4547db408ce4c73e7bc31a4bab3359f6413a87d861eb9a43015e141d9a88866d225035e04ea1fb771c64505b5fe8660c")]
-    #[case(b"saltsaltsaltsalt", b"test", 32, &Argon2idOptions::new_with_implementation(Argon2idOptions::DEFAULT_M_COST / 2, Argon2idOptions::DEFAULT_T_COST * 2, Argon2idImplementation::RustCrypto), "3e0d26c8b6f9c8c001e25595195d98c0e5658756dfc9c88fc5375c2295fb03bd")]
-    #[case(b"saltsaltsaltsalt", b"test", 16, &Argon2idOptions::new_with_implementation(Argon2idOptions::DEFAULT_M_COST / 2, Argon2idOptions::DEFAULT_T_COST * 2, Argon2idImplementation::RustCrypto), "c2f48dba626afcbfe5283c3a3cba9c60")]
-    // Libsodium implementation tests (duplicated with same expected results)
-    #[case(b"saltsaltsaltsalt", b"", 64, &Argon2idOptions::new_with_implementation(Argon2idOptions::DEFAULT_M_COST, Argon2idOptions::DEFAULT_T_COST, Argon2idImplementation::Libsodium), "a43c6186cdd281634715d061841de2781c2c12fa968bd94de8c2cc0e1aeb6b31472681caeca9ea5a4c355350949258bb3877918efcbf9de9be10c8169a364793")]
-    #[case(b"saltsaltsaltsalt", b"test", 64, &Argon2idOptions::new_with_implementation(Argon2idOptions::DEFAULT_M_COST, Argon2idOptions::DEFAULT_T_COST, Argon2idImplementation::Libsodium), "b545c20926e06955c505deb14c01ca8126fb9e167470393797bc3627e46a232f9e16186a26e197eb58f6c4ec2e3897f366b32846040eb5715be6427a8f04233c")]
-    #[case(b"saltsaltsaltsalt", b"test", 32, &Argon2idOptions::new_with_implementation(Argon2idOptions::DEFAULT_M_COST, Argon2idOptions::DEFAULT_T_COST, Argon2idImplementation::Libsodium), "a9db18ddae667012b832af543436a77de985cd51de591e2b3916a73198ce5940")]
-    #[case(b"saltsaltsaltsalt", b"test", 16, &Argon2idOptions::new_with_implementation(Argon2idOptions::DEFAULT_M_COST, Argon2idOptions::DEFAULT_T_COST, Argon2idImplementation::Libsodium), "2b5ccde09d4c345912874cb0a4b15b54")]
-    #[case(b"saltsaltsaltsalt", b"test", 64, &Argon2idOptions::new_with_implementation(Argon2idOptions::DEFAULT_M_COST / 2, Argon2idOptions::DEFAULT_T_COST, Argon2idImplementation::Libsodium), "3aab062d5ba93d7da6573746f19d85c6abaa735aeac5c13c12358f1a9d16d9e87e984e245b41613079e76096062aefbccc5bc36fe6d9626b08ccbe545c7fa357")]
-    #[case(b"saltsaltsaltsalt", b"test", 32, &Argon2idOptions::new_with_implementation(Argon2idOptions::DEFAULT_M_COST / 2, Argon2idOptions::DEFAULT_T_COST, Argon2idImplementation::Libsodium), "9224d42695a83bb30ef48faf18751c5e53f5f97a084d0fe7409b19a954ccedbe")]
-    #[case(b"saltsaltsaltsalt", b"test", 16, &Argon2idOptions::new_with_implementation(Argon2idOptions::DEFAULT_M_COST / 2, Argon2idOptions::DEFAULT_T_COST, Argon2idImplementation::Libsodium), "844320f4c7cfce471b902a3d4848b79c")]
-    #[case(b"saltsaltsaltsalt", b"test", 64, &Argon2idOptions::new_with_implementation(Argon2idOptions::DEFAULT_M_COST / 2, Argon2idOptions::DEFAULT_T_COST * 2, Argon2idImplementation::Libsodium), "57033d89807061a02b859b28fa7428ef4547db408ce4c73e7bc31a4bab3359f6413a87d861eb9a43015e141d9a88866d225035e04ea1fb771c64505b5fe8660c")]
-    #[case(b"saltsaltsaltsalt", b"test", 32, &Argon2idOptions::new_with_implementation(Argon2idOptions::DEFAULT_M_COST / 2, Argon2idOptions::DEFAULT_T_COST * 2, Argon2idImplementation::Libsodium), "3e0d26c8b6f9c8c001e25595195d98c0e5658756dfc9c88fc5375c2295fb03bd")]
-    #[case(b"saltsaltsaltsalt", b"test", 16, &Argon2idOptions::new_with_implementation(Argon2idOptions::DEFAULT_M_COST / 2, Argon2idOptions::DEFAULT_T_COST * 2, Argon2idImplementation::Libsodium), "c2f48dba626afcbfe5283c3a3cba9c60")]
+    fn options(m_cost: u32, t_cost: u32, implementation: Argon2idImplementation) -> Argon2idOptions {
+        Argon2idOptions::new_with_implementation(m_cost, t_cost, implementation)
+    }
 
-    fn argon2_test(
-        #[case] salt: &[u8], #[case] password: &[u8], #[case] length: usize, #[case] opts: &Argon2idOptions,
+    #[rstest]
+    #[case(
+        b"saltsaltsaltsalt",
+        b"",
+        32,
+        32,
+        2,
+        "b871fa45c0b3d0bf3c1fee3d8b0d892c744b9c8e7de21f5182b3ceaf40a67328"
+    )]
+    #[case(
+        b"saltsaltsaltsalt",
+        b"test",
+        32,
+        32,
+        2,
+        "79560573b83b6f344c63a5fc7144a54b8c8e6d41064d679ce2f6f6093700ef07"
+    )]
+    #[case(b"saltsaltsaltsalt", b"test", 16, 32, 2, "91909e6dae56cbc4cf9a3c6a8c6632db")]
+    #[case(
+        b"saltsaltsaltsalt",
+        b"test",
+        32,
+        32,
+        3,
+        "d85fb5a7dc79d2ed69b736c78e93889a1f9852fa7027e6c858a908e790a697df"
+    )]
+    fn argon2_matches_known_answer(
+        #[case] salt: &[u8], #[case] password: &[u8], #[case] length: usize, #[case] m_cost: u32, #[case] t_cost: u32,
         #[case] expected: &str,
+        #[values(Argon2idImplementation::Libsodium, Argon2idImplementation::RustCrypto)]
+        implementation: Argon2idImplementation,
     ) {
         initialize();
 
-        let argon2 = Argon2id::new(length, opts);
-        let key = argon2.hash(salt, password);
+        let argon2 = Argon2id::new(length, &options(m_cost, t_cost, implementation));
+        assert_eq!(hex::encode(argon2.hash(salt, password)), expected);
+    }
 
-        assert_eq!(hex::encode(key), expected);
+    #[test]
+    fn argon2_reuses_hasher_across_parameter_changes() {
+        initialize();
+
+        let first = Argon2id::new(
+            32,
+            &Argon2idOptions::new_with_implementation(32, 2, Argon2idImplementation::RustCrypto),
+        )
+        .hash(b"saltsaltsaltsalt", b"test");
+        let second = Argon2id::new(
+            32,
+            &Argon2idOptions::new_with_implementation(32, 3, Argon2idImplementation::RustCrypto),
+        )
+        .hash(b"saltsaltsaltsalt", b"test");
+        let first_again = Argon2id::new(
+            32,
+            &Argon2idOptions::new_with_implementation(32, 2, Argon2idImplementation::RustCrypto),
+        )
+        .hash(b"saltsaltsaltsalt", b"test");
+
+        assert_eq!(
+            hex::encode(&first),
+            "79560573b83b6f344c63a5fc7144a54b8c8e6d41064d679ce2f6f6093700ef07"
+        );
+        assert_ne!(first, second);
+        assert_eq!(first, first_again);
+    }
+
+    #[test]
+    #[should_panic(expected = "m_cost")]
+    fn argon2_rejects_m_cost_below_minimum() {
+        let _ = Argon2idOptions::new(7, 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "t_cost")]
+    fn argon2_rejects_t_cost_below_minimum() {
+        let _ = Argon2idOptions::new(8, 1);
     }
 }

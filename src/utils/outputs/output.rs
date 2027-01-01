@@ -1,6 +1,6 @@
 use super::{fingerprint::Fingerprint, version::Version};
-use crate::log;
 use crate::{
+    log,
     slowkey::{SlowKey, SlowKeyOptions},
     utils::chacha20poly1305::{ChaCha20Poly1305, Nonce},
     DisplayOptions,
@@ -225,5 +225,99 @@ impl Output {
         // Write the rest of the data
         writer.write_all(hex::encode(reencrypted_data).as_bytes()).unwrap();
         writer.flush().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        slowkey::SlowKeyOptions,
+        utils::{
+            algorithms::{argon2id::Argon2idOptions, balloon_hash::BalloonHashOptions, scrypt::ScryptOptions},
+            sodium_init::initialize,
+        },
+    };
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    const KEY: &[u8] = b"0123456789abcdef0123456789abcdef";
+    const NEW_KEY: &[u8] = b"fedcba9876543210fedcba9876543210";
+    const SALT: &[u8] = b"saltsaltsaltsalt";
+
+    fn temp_file(name: &str) -> PathBuf {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        std::env::temp_dir().join(format!(
+            "slowkey-output-{}-{}-{name}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    fn cheap_options() -> SlowKeyOptions {
+        SlowKeyOptions::new(
+            2,
+            32,
+            &ScryptOptions::new(8, 8, 1),
+            &Argon2idOptions::new(32, 2),
+            &BalloonHashOptions::new(16, 1),
+        )
+    }
+
+    #[test]
+    fn output_round_trip_and_verify() {
+        initialize();
+
+        let options = cheap_options();
+        let path = temp_file("round-trip");
+        let output = Output::new(&OutputOptions {
+            path: path.clone(),
+            key: KEY.to_vec(),
+            slowkey: options.clone(),
+        });
+
+        let kdf = SlowKey::new(&options);
+        let mut prev = None;
+        let mut last = Vec::new();
+        kdf.derive_key_with_callback(SALT, b"password", &[], 0, false, |_, data| {
+            prev = Some(last.clone());
+            last = data.clone();
+        });
+        let fingerprint = Fingerprint::from_data(&options, SALT, b"password");
+        output.save(&last, prev.as_deref().filter(|data| !data.is_empty()), &fingerprint);
+
+        let opened = Output::open(&OpenOutputOptions {
+            path: path.clone(),
+            key: KEY.to_vec(),
+        });
+        assert!(opened.verify(SALT, b"password"));
+        assert!(!opened.verify(SALT, b"wrong"));
+        assert_eq!(opened.data.data, last);
+        assert_eq!(opened.data.fingerprint.hash, fingerprint.hash);
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn output_reencrypt_round_trip() {
+        let options = cheap_options();
+        let input = temp_file("input");
+        let output_path = temp_file("reencrypted");
+        let fingerprint = Fingerprint::from_data(&options, SALT, b"password");
+        Output::new(&OutputOptions {
+            path: input.clone(),
+            key: KEY.to_vec(),
+            slowkey: options,
+        })
+        .save(b"derived-key-bytes-32-bytes!!", None, &fingerprint);
+
+        Output::reencrypt(&input, KEY.to_vec(), &output_path, NEW_KEY.to_vec());
+        let opened = Output::open(&OpenOutputOptions {
+            path: output_path.clone(),
+            key: NEW_KEY.to_vec(),
+        });
+        assert_eq!(opened.data.data, b"derived-key-bytes-32-bytes!!");
+
+        let _ = std::fs::remove_file(input);
+        let _ = std::fs::remove_file(output_path);
     }
 }

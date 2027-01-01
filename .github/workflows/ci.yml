@@ -7,26 +7,25 @@ on:
       - master
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  test:
+  audit:
+    name: Audit
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Packages
-        run: |
-          sudo apt update
-          sudo apt install libsodium-dev
+      - uses: actions/checkout@v7
 
       - name: Install Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v1
+        uses: actions-rust-lang/setup-rust-toolchain@v2
         with:
-            toolchain: stable
-            components: clippy
+          toolchain: stable
 
       - name: Setup cargo-audit
         run: cargo install --force cargo-audit
@@ -36,6 +35,39 @@ jobs:
 
       - name: Audit
         run: cargo audit
+
+  test:
+    name: Test (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-latest
+          - name: linux-arm64
+            os: ubuntu-26.04-arm
+          - name: macos-arm64
+            os: macos-latest
+          - name: macos-x64
+            os: macos-26-intel
+          - name: windows-x64
+            os: windows-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsodium-dev
+
+      - name: Install Rust
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: stable
+          components: clippy
 
       - name: Clippy
         run: cargo clippy --all-targets --all-features -- -D warnings

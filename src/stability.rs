@@ -1,11 +1,12 @@
-use crate::{log, warning};
 use crate::{
+    log,
     slowkey::{SlowKey, SlowKeyOptions},
     utils::algorithms::{
         argon2id::{Argon2idImplementation, Argon2idOptions},
         balloon_hash::BalloonHashOptions,
         scrypt::{ScryptImplementation, ScryptOptions},
     },
+    warning,
 };
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
 use rayon::iter::{IntoParallelIterator, ParallelIterator};

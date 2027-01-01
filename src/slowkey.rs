@@ -1,15 +1,18 @@
-use crate::log;
-use crate::utils::algorithms::{
-    argon2id::{Argon2id, Argon2idImplementation, Argon2idOptions},
-    balloon_hash::{BalloonHash, BalloonHashOptions},
-    scrypt::{Scrypt, ScryptImplementation, ScryptOptions},
+use crate::{
+    log,
+    utils::{
+        algorithms::{
+            argon2id::{Argon2id, Argon2idOptions},
+            balloon_hash::{BalloonHash, BalloonHashOptions},
+            scrypt::{Scrypt, ScryptOptions},
+        },
+        cpu::prefer_performance_cores,
+    },
 };
-use criterion::{black_box, BenchmarkId, Criterion, SamplingMode};
 use crossterm::style::Stylize;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
 use sha3::Keccak512;
-use std::{path::Path, time::Duration};
 
 #[derive(PartialEq, Debug, Clone, Serialize, Deserialize)]
 pub struct SlowKeyOptions {
@@ -156,12 +159,30 @@ impl SlowKey<'_> {
 
                 // Run all KDF algorithms in parallel with an additional sanity check
                 rayon::scope(|s| {
-                    s.spawn(|_| scrypt_output = self.scrypt(salt, password, iteration, &res));
-                    s.spawn(|_| argon2_output = self.argon2id(salt, password, iteration, &res));
-                    s.spawn(|_| balloon_hash_output = self.balloon_hash(salt, password, iteration, &res));
-                    s.spawn(|_| scrypt_output2 = self.scrypt(salt, password, iteration, &res));
-                    s.spawn(|_| argon2_output2 = self.argon2id(salt, password, iteration, &res));
-                    s.spawn(|_| balloon_hash_output2 = self.balloon_hash(salt, password, iteration, &res));
+                    s.spawn(|_| {
+                        prefer_performance_cores();
+                        scrypt_output = self.scrypt(salt, password, iteration, &res);
+                    });
+                    s.spawn(|_| {
+                        prefer_performance_cores();
+                        argon2_output = self.argon2id(salt, password, iteration, &res);
+                    });
+                    s.spawn(|_| {
+                        prefer_performance_cores();
+                        balloon_hash_output = self.balloon_hash(salt, password, iteration, &res);
+                    });
+                    s.spawn(|_| {
+                        prefer_performance_cores();
+                        scrypt_output2 = self.scrypt(salt, password, iteration, &res);
+                    });
+                    s.spawn(|_| {
+                        prefer_performance_cores();
+                        argon2_output2 = self.argon2id(salt, password, iteration, &res);
+                    });
+                    s.spawn(|_| {
+                        prefer_performance_cores();
+                        balloon_hash_output2 = self.balloon_hash(salt, password, iteration, &res);
+                    });
                 });
 
                 if scrypt_output != scrypt_output2 {
@@ -178,9 +199,18 @@ impl SlowKey<'_> {
             } else {
                 // Run all KDF algorithms in parallel
                 rayon::scope(|s| {
-                    s.spawn(|_| scrypt_output = self.scrypt(salt, password, iteration, &res));
-                    s.spawn(|_| argon2_output = self.argon2id(salt, password, iteration, &res));
-                    s.spawn(|_| balloon_hash_output = self.balloon_hash(salt, password, iteration, &res));
+                    s.spawn(|_| {
+                        prefer_performance_cores();
+                        scrypt_output = self.scrypt(salt, password, iteration, &res);
+                    });
+                    s.spawn(|_| {
+                        prefer_performance_cores();
+                        argon2_output = self.argon2id(salt, password, iteration, &res);
+                    });
+                    s.spawn(|_| {
+                        prefer_performance_cores();
+                        balloon_hash_output = self.balloon_hash(salt, password, iteration, &res);
+                    });
                 });
             }
 
@@ -223,7 +253,7 @@ impl SlowKey<'_> {
     }
 
     #[inline]
-    fn double_hash(&self, salt: &[u8], password: &[u8], iteration: Option<u64>, input: &[u8]) -> Vec<u8> {
+    pub(crate) fn double_hash(&self, salt: &[u8], password: &[u8], iteration: Option<u64>, input: &[u8]) -> Vec<u8> {
         let total_len = input.len() + salt.len() + password.len() + iteration.map_or(0, |_| std::mem::size_of::<u64>());
         let mut res = Vec::with_capacity(total_len);
         res.extend_from_slice(input);
@@ -249,9 +279,9 @@ impl SlowKey<'_> {
             res.extend_from_slice(&iteration.to_le_bytes());
         }
 
-        let mut keccack512 = <Keccak512 as sha3::Digest>::new();
-        sha3::Digest::update(&mut keccack512, &res);
-        sha3::Digest::finalize(keccack512).to_vec()
+        let mut keccack512 = Keccak512::new();
+        keccack512.update(&res);
+        keccack512.finalize().to_vec()
     }
 
     #[inline]
@@ -289,263 +319,161 @@ impl SlowKey<'_> {
 
         self.balloon_hash.hash(salt, &res)
     }
-
-    pub fn benchmark(
-        output_path: &Path, scrypt_implementation: ScryptImplementation, argon2_implementation: Argon2idImplementation,
-    ) {
-        let mut c = Criterion::default().output_directory(output_path);
-
-        // Just some random data
-        let input: [u8; 32] = [
-            0x8a, 0x40, 0xd0, 0xce, 0x8b, 0x69, 0x8c, 0x6b, 0xc5, 0xc3, 0xb5, 0x29, 0x80, 0xca, 0x29, 0x99, 0x91, 0xfb,
-            0xc5, 0x37, 0x98, 0xbd, 0x2e, 0x71, 0x10, 0x79, 0x8e, 0xef, 0x71, 0x04, 0xa4, 0x6c,
-        ];
-
-        c.bench_with_input(BenchmarkId::new("SHA2", 1), &input, |b, data| {
-            b.iter(|| {
-                let mut hasher = Sha512::new();
-                hasher.update(black_box(data));
-                let _result = hasher.finalize();
-            });
-        });
-
-        c.bench_with_input(BenchmarkId::new("SHA3", 1), &input, |b, data| {
-            b.iter(|| {
-                let mut hasher = <Keccak512 as sha3::Digest>::new();
-                sha3::Digest::update(&mut hasher, black_box(data));
-                let _result = sha3::Digest::finalize(hasher);
-            });
-        });
-
-        let salt = [0u8; 32];
-
-        let mut group = c.benchmark_group("Algorithms");
-        group
-            .sample_size(10)
-            .measurement_time(Duration::from_secs(30))
-            .sampling_mode(SamplingMode::Flat);
-
-        let options = ScryptOptions::new_with_implementation(
-            ScryptOptions::DEFAULT_LOG_N,
-            ScryptOptions::DEFAULT_R,
-            ScryptOptions::DEFAULT_P,
-            scrypt_implementation,
-        );
-        let implementation_str = match scrypt_implementation {
-            ScryptImplementation::Libsodium => "libsodium",
-            ScryptImplementation::RustCrypto => "rust-crypto",
-        };
-        group.bench_with_input(
-            BenchmarkId::new(
-                "Scrypt (Default)",
-                format!(
-                    "implementation: {}, log_n: {}, r: {}, p: {}",
-                    implementation_str,
-                    options.log_n(),
-                    options.r(),
-                    options.p()
-                ),
-            ),
-            &input,
-            |b, data| {
-                b.iter(|| {
-                    let _result = Scrypt::new(32, &options).hash(black_box(&salt), black_box(data));
-                });
-            },
-        );
-
-        let options = Argon2idOptions::new_with_implementation(
-            Argon2idOptions::DEFAULT_M_COST,
-            Argon2idOptions::DEFAULT_T_COST,
-            argon2_implementation,
-        );
-        let implementation_str = match argon2_implementation {
-            Argon2idImplementation::Libsodium => "libsodium",
-            Argon2idImplementation::RustCrypto => "rust-crypto",
-        };
-        group.bench_with_input(
-            BenchmarkId::new(
-                "Argon2id (Default)",
-                format!(
-                    "implementation: {}, m_cost: {}, t_cost: {}",
-                    implementation_str,
-                    options.m_cost(),
-                    options.t_cost()
-                ),
-            ),
-            &input,
-            |b, data| {
-                b.iter(|| {
-                    let _result = Argon2id::new(32, &options).hash(black_box(&salt), black_box(data));
-                });
-            },
-        );
-
-        let options = BalloonHashOptions::default();
-        group.bench_with_input(
-            BenchmarkId::new(
-                "Balloon Hash (Default)",
-                format!("s_cost: {}, t_cost: {}", options.s_cost(), options.t_cost()),
-            ),
-            &input,
-            |b, data| {
-                b.iter(|| {
-                    let _result = BalloonHash::new(32, &options).hash(black_box(&salt), black_box(data));
-                });
-            },
-        );
-
-        let scrypt_options = ScryptOptions::new_with_implementation(
-            ScryptOptions::DEFAULT_LOG_N,
-            ScryptOptions::DEFAULT_R,
-            ScryptOptions::DEFAULT_P,
-            scrypt_implementation,
-        );
-        let argon2id_options = Argon2idOptions::new_with_implementation(
-            Argon2idOptions::DEFAULT_M_COST,
-            Argon2idOptions::DEFAULT_T_COST,
-            argon2_implementation,
-        );
-        let options = SlowKeyOptions {
-            iterations: 1,
-            length: SlowKeyOptions::DEFAULT_OUTPUT_SIZE,
-            scrypt: scrypt_options,
-            argon2id: argon2id_options,
-            balloon_hash: BalloonHashOptions::default(),
-        };
-        group.bench_with_input(
-            BenchmarkId::new(
-                "SlowKey (Default)",
-                format!(
-                    "iterations: {}, Scrypt: (implementation: {}, log_n: {}, r: {}, p: {}), Argon2id: (implementation: {}, m_cost: {}, t_cost: {}), BalloonHash: (s_cost: {}, t_cost: {})",
-                    options.iterations,
-                    match options.scrypt.implementation() {
-                        ScryptImplementation::Libsodium => "libsodium",
-                        ScryptImplementation::RustCrypto => "rust-crypto",
-                    },
-                    options.scrypt.log_n(),
-                    options.scrypt.r(),
-                    options.scrypt.p(),
-                    match options.argon2id.implementation() {
-                        Argon2idImplementation::Libsodium => "libsodium",
-                        Argon2idImplementation::RustCrypto => "rust-crypto",
-                    },
-                    options.argon2id.m_cost(),
-                    options.argon2id.t_cost(),
-                    options.balloon_hash.s_cost(),
-                    options.balloon_hash.t_cost()
-                ),
-            ),
-            &input,
-            |b, data| {
-                b.iter(|| {
-                    let _result = SlowKey::new(&options).derive_key(black_box(&[0u8; 16]), black_box(data), &[], 0);
-                });
-            },
-        );
-
-        group.finish();
-
-        c.final_summary();
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::utils::sodium_init::initialize;
+    use crate::utils::{
+        algorithms::{argon2id::Argon2idImplementation, scrypt::ScryptImplementation},
+        sodium_init::initialize,
+    };
     use rstest::rstest;
 
-    #[rstest]
-    #[case(&SlowKeyOptions {
-        iterations: 1,
-        length: SlowKeyOptions::MAX_KEY_SIZE,
-        scrypt: ScryptOptions::default(),
-        argon2id: Argon2idOptions::default(),
-        balloon_hash: BalloonHashOptions::default(),
-    }, b"saltsaltsaltsalt", b"test", &Vec::new(), 0,
-    "2d819b3d8903a8037630d2a92f88f200fef9d847cd98c958e076526ce7766645aa8f7a2f7177f739c8b117ec23a51d3eaede566c3b3c46af700932bf7182c647")]
-    #[case(&SlowKeyOptions {
-        iterations: 10,
-        length: 32,
-        scrypt: ScryptOptions::new(12, 8, 1),
-        argon2id: Argon2idOptions::default(),
-        balloon_hash: BalloonHashOptions::default(),
-    }, b"saltsaltsaltsalt", b"test", &Vec::new(), 0,
-    "7c586b43929ed4aa3d9bc98fc0de795df6240e3a7a356c67934c5e2d0557fe08")]
-    #[case(&SlowKeyOptions {
-        iterations: 10,
-        length: 32,
-        scrypt: ScryptOptions::default(),
-        argon2id: Argon2idOptions::new(1 << 4, 2),
-        balloon_hash: BalloonHashOptions::new(1 << 5, 3),
-    }, b"saltsaltsaltsalt", b"test", &Vec::new(), 0,
-    "d1817a0f0ae560729c7ef40c56ddd186351552f437d1431e9db68395c5aca69d")]
-    #[case(&SlowKeyOptions {
-        iterations: 4,
-        length: SlowKeyOptions::MAX_KEY_SIZE,
-        scrypt: ScryptOptions::new(20, 8, 1),
-        argon2id: Argon2idOptions::default(),
-        balloon_hash: BalloonHashOptions::default(),
-    }, b"saltsaltsaltsalt", b"test", &Vec::new(), 0,
-    "e222eb8b3fb65e4b79d9c46b49cfbade3d105822cd5c5546e51d2d47e70f49e579a9d3cbdab23d3f211c78ddc11da48843a7b433b736fc6b18cfa98dbd6aa28c")]
-    #[case(&SlowKeyOptions {
-        iterations: 4,
-        length: SlowKeyOptions::MAX_KEY_SIZE,
-        scrypt: ScryptOptions::new(15, 8, 1),
-        argon2id: Argon2idOptions::default(),
-        balloon_hash: BalloonHashOptions::default(),
-    }, b"saltsaltsaltsalt", b"", &Vec::new(), 0,
-    "5b9c7f850cc65a18d8a327cacc57a8dc2279ff722461e5e4de14e0b49a6975d563a04363876095955e07db22a5b769f6bf1ed6849ea07138a04b9302b19963b3")]
-    #[case(&SlowKeyOptions {
-        iterations: 10,
-        length: SlowKeyOptions::MAX_KEY_SIZE,
-        scrypt: ScryptOptions::new(15, 8, 1),
-        argon2id: Argon2idOptions::default(),
-        balloon_hash: BalloonHashOptions::default(),
-    }, b"saltsaltsaltsalt", b"test", &Vec::new(), 0,
-    "c8219c24a42cb713771ce19bb07c687875a99839965628c2ad4e4ba2bee66f4183b1a8f91f1da808cac74a5a5bd8c12c934a5f457513154978d6ca3d13d66d62")]
-    #[case(&SlowKeyOptions {
-        iterations: 10,
-        length: SlowKeyOptions::MAX_KEY_SIZE,
-        scrypt: ScryptOptions::new(15, 8, 1),
-        argon2id: Argon2idOptions::default(),
-        balloon_hash: BalloonHashOptions::default(),
-    }, b"saltsaltsaltsal2", b"test", &Vec::new(), 0,
-    "eab33d73bcf48337d42605da85cd0cfc0c30e384d905d9634cbf1551530352c67209d656513039fab9de47f99a80a11471c9fd89490b676592b6fcca0eeba847")]
-    #[case(&SlowKeyOptions {
-        iterations: 10,
-        length: SlowKeyOptions::MAX_KEY_SIZE,
-        scrypt: ScryptOptions::new(15, 8, 1),
-        argon2id: Argon2idOptions::default(),
-        balloon_hash: BalloonHashOptions::default(),
-    }, b"saltsaltsaltsalt", b"test2", &Vec::new(), 0,
-    "19987e685650347eb7229dbd339d57a88bb18bb901aae8c97441ac43ce17c17a888e593ead9690528235081b16764fbaaab6aa1e467199d37f9ea97886293905")]
-    #[case(&SlowKeyOptions {
-        iterations: 10,
-        length: 32,
-        scrypt: ScryptOptions::new(12, 8, 1),
-        argon2id: Argon2idOptions::default(),
-        balloon_hash: BalloonHashOptions::default(),
-    }, b"saltsaltsaltsalt", b"test", &Vec::new(), 1,
-    "df88794d493027643559641176ee44acdd263a56e9144c3724926f350179ca95")]
-    #[case(&SlowKeyOptions {
-        iterations: 10,
-        length: SlowKeyOptions::MAX_KEY_SIZE,
-        scrypt: ScryptOptions::new(15, 8, 1),
-        argon2id: Argon2idOptions::default(),
-        balloon_hash: BalloonHashOptions::default(),
-    }, b"saltsaltsaltsalt", b"test", &Vec::new(), 5,
-    "881460654568cc80a8b53de0d49aa3fd665cc27c830b751d7738d14f3e2baf246171d591e8e1b20ca7e5d01dc04d65148f8b2c65505cfb03c114044e2946fde0")]
+    const SALT: &[u8] = b"saltsaltsaltsalt";
 
-    fn derive_test(
-        #[case] options: &SlowKeyOptions, #[case] salt: &[u8], #[case] password: &[u8], #[case] offset_data: &[u8],
-        #[case] offset: usize, #[case] expected: &str,
+    fn cheap_options(iterations: usize, length: usize) -> SlowKeyOptions {
+        SlowKeyOptions::new(
+            iterations,
+            length,
+            &ScryptOptions::new(8, 8, 1),
+            &Argon2idOptions::new(32, 2),
+            &BalloonHashOptions::new(16, 1),
+        )
+    }
+
+    fn derive(options: &SlowKeyOptions, salt: &[u8], password: &[u8]) -> Vec<u8> {
+        initialize();
+        SlowKey::new(options).derive_key(salt, password, &[], 0)
+    }
+
+    #[rstest]
+    #[case(
+        1,
+        32,
+        SALT,
+        b"password",
+        "f5c1112a4e52e56873ad17c96d90a28179697a6c2f23fbaae8813722baedd95b"
+    )]
+    #[case(
+        3,
+        32,
+        SALT,
+        b"test",
+        "84ab50d3815281ea66e5a05255ddd39f914811274ee7e12fa3cbc9e60c13962d"
+    )]
+    #[case(3, 32, SALT, b"", "52236b934ff8d0a94ea8e656417f97fe129298388fc436ca56c874dcee939a29")]
+    #[case(
+        2,
+        64,
+        SALT,
+        b"test",
+        "377d2f692d2fc6db45f5f9f76a7ded0dedff22923836c9c50de1f9529058b68308c0f50e3916b61efa2c04b30a51ff7dea4d08fd28f8ebceb2c73d65f9ccf98c"
+    )]
+    fn derive_matches_known_answer(
+        #[case] iterations: usize, #[case] length: usize, #[case] salt: &[u8], #[case] password: &[u8],
+        #[case] expected: &str,
     ) {
+        assert_eq!(
+            hex::encode(derive(&cheap_options(iterations, length), salt, password)),
+            expected
+        );
+    }
+
+    #[test]
+    fn derive_changes_with_salt_and_password() {
+        let options = cheap_options(2, 32);
+        let baseline = derive(&options, SALT, b"test");
+        assert_ne!(baseline, derive(&options, b"saltsaltsaltsal2", b"test"));
+        assert_ne!(baseline, derive(&options, SALT, b"test2"));
+    }
+
+    #[test]
+    fn derive_resume_matches_full_run() {
         initialize();
 
-        let kdf = SlowKey::new(options);
-        let key = kdf.derive_key(salt, password, offset_data, offset);
-        assert_eq!(hex::encode(key), expected);
+        let options = cheap_options(3, 32);
+        let kdf = SlowKey::new(&options);
+        let mut first = Vec::new();
+        SlowKey::new(&cheap_options(1, 32)).derive_key_with_callback(SALT, b"test", &[], 0, false, |_, data| {
+            first = data.clone();
+        });
+
+        assert_eq!(
+            hex::encode(&first),
+            "5b92fd62044bc8aec4cb953cee59394f383a877eba2329c6c3e2d464af99a7c3"
+        );
+        assert_eq!(
+            kdf.derive_key(SALT, b"test", &first, 1),
+            kdf.derive_key(SALT, b"test", &[], 0)
+        );
+    }
+
+    #[test]
+    fn derive_sanity_matches_normal_derivation() {
+        initialize();
+
+        let options = cheap_options(2, 32);
+        let kdf = SlowKey::new(&options);
+        let normal = kdf.derive_key(SALT, b"test", &[], 0);
+        let checked = kdf.derive_key_with_callback(SALT, b"test", &[], 0, true, |_, _| {});
+        assert_eq!(normal, checked);
+    }
+
+    #[test]
+    fn derive_is_independent_of_kdf_implementation() {
+        let libsodium = cheap_options(2, 32);
+        let rust_crypto = SlowKeyOptions::new(
+            2,
+            32,
+            &ScryptOptions::new_with_implementation(8, 8, 1, ScryptImplementation::RustCrypto),
+            &Argon2idOptions::new_with_implementation(32, 2, Argon2idImplementation::RustCrypto),
+            &BalloonHashOptions::new(16, 1),
+        );
+
+        assert_eq!(derive(&libsodium, SALT, b"test"), derive(&rust_crypto, SALT, b"test"));
+    }
+
+    #[test]
+    #[should_panic(expected = "Salt must be")]
+    fn derive_rejects_salt_with_wrong_length() {
+        initialize();
+        let _ = SlowKey::new(&cheap_options(1, 32)).derive_key(b"short", b"test", &[], 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "iterations")]
+    fn options_reject_zero_iterations() {
+        let _ = SlowKeyOptions::new(
+            0,
+            32,
+            &ScryptOptions::new(8, 8, 1),
+            &Argon2idOptions::new(32, 2),
+            &BalloonHashOptions::new(16, 1),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "length")]
+    fn options_reject_short_length() {
+        let _ = SlowKeyOptions::new(
+            1,
+            8,
+            &ScryptOptions::new(8, 8, 1),
+            &Argon2idOptions::new(32, 2),
+            &BalloonHashOptions::new(16, 1),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "length")]
+    fn options_reject_long_length() {
+        let _ = SlowKeyOptions::new(
+            1,
+            65,
+            &ScryptOptions::new(8, 8, 1),
+            &Argon2idOptions::new(32, 2),
+            &BalloonHashOptions::new(16, 1),
+        );
     }
 }
