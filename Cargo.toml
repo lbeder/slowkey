@@ -2,7 +2,7 @@
 authors = ["Leonid Beder <leonid@lbeder.com>"]
 edition = "2021"
 name = "slowkey"
-version = "2.22.1"
+version = "2.23.0"
 
 [dependencies]
 balloon-hash = "0.5.0"
