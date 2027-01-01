@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256, Sha512};
 use sha3::Keccak512;
 use std::{
     collections::BTreeMap,
+    env,
     fs::{self, File},
     hint::black_box,
     io::Write,
@@ -369,6 +370,8 @@ pub fn run(options: BenchOptions) {
             black_box(cipher.decrypt_raw(black_box(&ciphertext)));
         },
     ));
+
+    eprint!("{}", recommendation(&results));
 
     let csv = results_to_csv(&results);
     print!("{csv}");
@@ -861,6 +864,183 @@ fn format_delta_pct(baseline_ns: u128, candidate_ns: u128) -> String {
     }
 }
 
+fn recommendation(results: &[BenchResult]) -> String {
+    let scrypt_libsodium = result_by_name(results, "Scrypt/libsodium");
+    let scrypt_rust_crypto = result_by_name(results, "Scrypt/rust-crypto");
+    let argon2_libsodium = result_by_name(results, "Argon2id/libsodium");
+    let argon2_rust_crypto = result_by_name(results, "Argon2id/rust-crypto");
+    let balloon = result_by_name(results, "BalloonHash");
+
+    let slowkey_combos = [
+        result_by_name(results, "SlowKey/libsodium/libsodium"),
+        result_by_name(results, "SlowKey/libsodium/rust-crypto"),
+        result_by_name(results, "SlowKey/rust-crypto/libsodium"),
+        result_by_name(results, "SlowKey/rust-crypto/rust-crypto"),
+    ];
+    let default_slowkey = slowkey_combos[0];
+    let fastest_slowkey = *slowkey_combos
+        .iter()
+        .min_by_key(|result| result.median_ns)
+        .expect("SlowKey combinations");
+
+    let recommended_scrypt = faster_result(scrypt_libsodium, scrypt_rust_crypto);
+    let recommended_argon2 = faster_result(argon2_libsodium, argon2_rust_crypto);
+    let limiter = iteration_limiter(recommended_scrypt, recommended_argon2, balloon);
+    let flags = recommended_flags(fastest_slowkey);
+    let command = if flags.is_empty() {
+        "slowkey derive".to_string()
+    } else {
+        format!("slowkey derive {flags}")
+    };
+
+    let mut output = String::new();
+    output.push_str("Recommended settings for this machine\n");
+    output.push_str(&format!("  Machine: {}\n", machine_description()));
+    output.push_str("  Based on median times from this bench run, with default KDF parameters.\n\n");
+    output.push_str(&format!(
+        "  Scrypt:      {:<12} {}   (libsodium {}, rust-crypto {})\n",
+        recommended_scrypt.implementation,
+        format_duration_ns(recommended_scrypt.median_ns),
+        format_duration_ns(scrypt_libsodium.median_ns),
+        format_duration_ns(scrypt_rust_crypto.median_ns)
+    ));
+    output.push_str(&format!(
+        "  Argon2id:    {:<12} {}   (libsodium {}, rust-crypto {})\n",
+        recommended_argon2.implementation,
+        format_duration_ns(recommended_argon2.median_ns),
+        format_duration_ns(argon2_libsodium.median_ns),
+        format_duration_ns(argon2_rust_crypto.median_ns)
+    ));
+    output.push_str(&format!(
+        "  BalloonHash:              {}\n",
+        format_duration_ns(balloon.median_ns)
+    ));
+    output.push_str(&format!("  Iteration limiter: {limiter}\n\n"));
+    output.push_str(&format!(
+        "  Default SlowKey:  {:<24} {}\n",
+        "libsodium/libsodium",
+        format_duration_ns(default_slowkey.median_ns)
+    ));
+    output.push_str(&format!(
+        "  Fastest SlowKey:  {:<24} {}",
+        fastest_slowkey
+            .implementation
+            .replace("scrypt=", "")
+            .replace(";argon2id=", "/"),
+        format_duration_ns(fastest_slowkey.median_ns)
+    ));
+    if fastest_slowkey.name != default_slowkey.name {
+        output.push_str(&format!(
+            "  ({})",
+            format_delta_pct(default_slowkey.median_ns, fastest_slowkey.median_ns)
+        ));
+    }
+    output.push('\n');
+    output.push_str(&format!("  Use: {command}\n"));
+    if fastest_slowkey.name == default_slowkey.name {
+        output.push_str("  Default backends are the fastest measured SlowKey combination on this machine.\n");
+    }
+    output.push('\n');
+    output
+}
+
+fn result_by_name<'a>(results: &'a [BenchResult], name: &str) -> &'a BenchResult {
+    results
+        .iter()
+        .find(|result| result.name == name)
+        .unwrap_or_else(|| panic!("benchmark results are missing '{name}'"))
+}
+
+fn faster_result<'a>(left: &'a BenchResult, right: &'a BenchResult) -> &'a BenchResult {
+    if right.median_ns < left.median_ns {
+        right
+    } else {
+        left
+    }
+}
+
+fn iteration_limiter(scrypt: &BenchResult, argon2: &BenchResult, balloon: &BenchResult) -> &'static str {
+    if balloon.median_ns >= scrypt.median_ns && balloon.median_ns >= argon2.median_ns {
+        "BalloonHash"
+    } else if argon2.median_ns >= scrypt.median_ns {
+        "Argon2id"
+    } else {
+        "Scrypt"
+    }
+}
+
+fn recommended_flags(slowkey: &BenchResult) -> String {
+    let mut flags = Vec::new();
+    if slowkey.implementation.contains("scrypt=rust-crypto") {
+        flags.push("--scrypt-rc");
+    }
+    if slowkey.implementation.contains("argon2id=rust-crypto") {
+        flags.push("--argon2-rc");
+    }
+    flags.join(" ")
+}
+
+fn machine_description() -> String {
+    let os = env::consts::OS;
+    let arch = env::consts::ARCH;
+    match cpu_brand() {
+        Some(brand) => format!("{os} {arch} ({brand})"),
+        None => format!("{os} {arch}"),
+    }
+}
+
+fn cpu_brand() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        command_stdout("sysctl", &["-n", "machdep.cpu.brand_string"])
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        linux_cpu_brand()
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn command_stdout(program: &str, args: &[&str]) -> Option<String> {
+    let output = std::process::Command::new(program).args(args).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+
+    let brand = String::from_utf8(output.stdout).ok()?;
+    let brand = brand.trim();
+    if brand.is_empty() {
+        None
+    } else {
+        Some(brand.to_string())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_cpu_brand() -> Option<String> {
+    let cpuinfo = fs::read_to_string("/proc/cpuinfo").ok()?;
+    for key in ["model name", "Model", "Hardware", "cpu model"] {
+        for line in cpuinfo.lines() {
+            let Some((name, value)) = line.split_once(':') else {
+                continue;
+            };
+            if name.trim() == key {
+                let value = value.trim();
+                if !value.is_empty() {
+                    return Some(value.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -964,5 +1144,126 @@ SHA2-256,SHA2,,output_bits=256,20,3,28,28,26,30,1\n",
         assert!(table.contains("0 ns"));
         assert!(table.contains("+0.00%"));
         assert!(table.contains("Negative values mean the candidate is faster."));
+    }
+
+    fn sample_result(name: &str, implementation: &str, median_ns: u128) -> BenchResult {
+        BenchResult {
+            name: name.to_string(),
+            algorithm: name.split('/').next().unwrap_or(name).to_string(),
+            implementation: implementation.to_string(),
+            params: String::new(),
+            samples: 5,
+            warmup: 1,
+            mean_ns: median_ns,
+            median_ns,
+            min_ns: median_ns,
+            max_ns: median_ns,
+            stddev_ns: 0,
+        }
+    }
+
+    struct RecommendationTimes {
+        scrypt_libsodium: u128,
+        scrypt_rust_crypto: u128,
+        argon2_libsodium: u128,
+        argon2_rust_crypto: u128,
+        balloon: u128,
+        slow_ll: u128,
+        slow_lr: u128,
+        slow_rl: u128,
+        slow_rr: u128,
+    }
+
+    fn recommendation_fixture(times: RecommendationTimes) -> Vec<BenchResult> {
+        vec![
+            sample_result("Scrypt/libsodium", "libsodium", times.scrypt_libsodium),
+            sample_result("Scrypt/rust-crypto", "rust-crypto", times.scrypt_rust_crypto),
+            sample_result("Argon2id/libsodium", "libsodium", times.argon2_libsodium),
+            sample_result("Argon2id/rust-crypto", "rust-crypto", times.argon2_rust_crypto),
+            sample_result("BalloonHash", "rust-crypto", times.balloon),
+            sample_result(
+                "SlowKey/libsodium/libsodium",
+                "scrypt=libsodium;argon2id=libsodium",
+                times.slow_ll,
+            ),
+            sample_result(
+                "SlowKey/libsodium/rust-crypto",
+                "scrypt=libsodium;argon2id=rust-crypto",
+                times.slow_lr,
+            ),
+            sample_result(
+                "SlowKey/rust-crypto/libsodium",
+                "scrypt=rust-crypto;argon2id=libsodium",
+                times.slow_rl,
+            ),
+            sample_result(
+                "SlowKey/rust-crypto/rust-crypto",
+                "scrypt=rust-crypto;argon2id=rust-crypto",
+                times.slow_rr,
+            ),
+        ]
+    }
+
+    #[test]
+    fn recommendation_prefers_fastest_slowkey_combo() {
+        let text = recommendation(&recommendation_fixture(RecommendationTimes {
+            scrypt_libsodium: 2_200_000_000,
+            scrypt_rust_crypto: 2_050_000_000,
+            argon2_libsodium: 2_650_000_000,
+            argon2_rust_crypto: 2_400_000_000,
+            balloon: 370_000_000,
+            slow_ll: 2_580_000_000,
+            slow_lr: 2_420_000_000,
+            slow_rl: 2_560_000_000,
+            slow_rr: 2_330_000_000,
+        }));
+
+        assert!(text.contains("Recommended settings for this machine"));
+        assert!(text.contains("Scrypt:      rust-crypto"));
+        assert!(text.contains("Argon2id:    rust-crypto"));
+        assert!(text.contains("Iteration limiter: Argon2id"));
+        assert!(text.contains("Fastest SlowKey:  rust-crypto/rust-crypto"));
+        assert!(text.contains("Use: slowkey derive --scrypt-rc --argon2-rc"));
+        assert!(text.contains("-9.69%"));
+    }
+
+    #[test]
+    fn recommendation_keeps_defaults_when_they_are_fastest() {
+        let text = recommendation(&recommendation_fixture(RecommendationTimes {
+            scrypt_libsodium: 2_000_000_000,
+            scrypt_rust_crypto: 2_200_000_000,
+            argon2_libsodium: 2_100_000_000,
+            argon2_rust_crypto: 2_400_000_000,
+            balloon: 370_000_000,
+            slow_ll: 2_200_000_000,
+            slow_lr: 2_350_000_000,
+            slow_rl: 2_300_000_000,
+            slow_rr: 2_450_000_000,
+        }));
+
+        assert!(text.contains("Scrypt:      libsodium"));
+        assert!(text.contains("Argon2id:    libsodium"));
+        assert!(text.contains("Fastest SlowKey:  libsodium/libsodium"));
+        assert!(text.contains("Use: slowkey derive\n"));
+        assert!(text.contains("Default backends are the fastest measured SlowKey combination on this machine."));
+    }
+
+    #[test]
+    fn recommendation_can_mix_backends() {
+        let text = recommendation(&recommendation_fixture(RecommendationTimes {
+            scrypt_libsodium: 2_000_000_000,
+            scrypt_rust_crypto: 2_200_000_000,
+            argon2_libsodium: 2_500_000_000,
+            argon2_rust_crypto: 2_200_000_000,
+            balloon: 370_000_000,
+            slow_ll: 2_550_000_000,
+            slow_lr: 2_250_000_000,
+            slow_rl: 2_600_000_000,
+            slow_rr: 2_300_000_000,
+        }));
+
+        assert!(text.contains("Fastest SlowKey:  libsodium/rust-crypto"));
+        assert!(text.contains("Use: slowkey derive --argon2-rc"));
+        assert!(!text.contains("--scrypt-rc"));
     }
 }
